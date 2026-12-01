@@ -12,7 +12,7 @@ def _table(**overrides):
         "1H": {
             "display_name": "Proton",
             "aliases": ["1H", "proton"],
-            "quality_defaults": {"snr_min": 4.0, "linewidth_max": 0.1, "crlb_max": 20.0},
+            "quality_defaults": {"snr_min": 4.0, "linewidth_max_ppm": 0.1, "crlb_max": 20.0},
             "metabolite_aliases": {"tCr": ["CrPCr", "tCr"]},
             "status": "curated",
             "notes": "",
@@ -67,7 +67,7 @@ class LoadNucleiTests(unittest.TestCase):
     def test_incomplete_quality_defaults_are_rejected(self):
         broken = _table()
         broken["1H"]["quality_defaults"] = {"snr_min": 4.0}
-        with self.assertRaisesRegex(ValueError, "quality_defaults is missing: crlb_max, linewidth_max"):
+        with self.assertRaisesRegex(ValueError, "quality_defaults is missing: crlb_max, linewidth_max_ppm"):
             N.load_nuclei(_write(broken))
 
     def test_absent_quality_defaults_require_uncurated_status(self):
@@ -124,7 +124,7 @@ class QualityDefaultsTests(unittest.TestCase):
         # these are the values MRSIPrep has always used.
         self.assertEqual(
             N.quality_defaults("1H"),
-            {"snr_min": 4.0, "linewidth_max": 0.1, "crlb_max": 20.0},
+            {"snr_min": 4.0, "linewidth_max_ppm": 0.1, "crlb_max": 20.0},
         )
 
     def test_lookup_accepts_an_alias(self):

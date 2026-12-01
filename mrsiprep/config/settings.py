@@ -36,7 +36,11 @@ class MRSIPrepConfig:
     # preset value arrives non-None and is left alone. Same None-sentinel
     # idiom as registration_t1_target below.
     snr_min: float | None = None
+    # linewidth_max is in Hz. linewidth_max_ppm (nucleus default or preset)
+    # applies only when linewidth_max is unset, converted per recording at
+    # its MagneticFieldStrength -- see resolve_linewidth_max_hz().
     linewidth_max: float | None = None
+    linewidth_max_ppm: float | None = None
     crlb_max: float | None = None
     tissue_backend: str = "synthseg-fast"
     registration_backend: str = "ants"
@@ -269,7 +273,9 @@ class MRSIPrepConfig:
         or a --config-preset value always wins. Precedence overall:
         explicit CLI > preset > nucleus defaults.
         """
-        unset = [name for name in ("snr_min", "linewidth_max", "crlb_max") if getattr(self, name) is None]
+        unset = [name for name in ("snr_min", "crlb_max") if getattr(self, name) is None]
+        if self.linewidth_max is None and self.linewidth_max_ppm is None:
+            unset.append("linewidth_max_ppm")
         if not unset:
             return
         # Raises for a nucleus with uncurated thresholds, naming nuclei.json --

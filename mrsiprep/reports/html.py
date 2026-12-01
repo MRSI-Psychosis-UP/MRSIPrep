@@ -17,6 +17,7 @@ import pandas as pd
 
 from mrsiprep.io.mrsinmrs import load_mrsinmrs, resolve_mrsinmrs
 from mrsiprep.io.naming import coverage_report_html, provenance_derivative
+from mrsiprep.mrsi.quantification_tools import describe_linewidth_max
 from mrsiprep.reports.preproc_overview import build_preproc_overview_sections
 from mrsiprep.reports.registration_overview import leakage_table_html
 from mrsiprep.utils.version import mrsiprep_version
@@ -266,14 +267,14 @@ def _qc_threshold_note(config) -> str:
     """
     applied = [metric.strip().lower() for metric in (getattr(config, "quality_metrics", None) or [])]
     parts = []
-    for metric, attribute, template in (
-        ("crlb", "crlb_max", "CRLB &le; {}%"),
-        ("snr", "snr_min", "SNR &ge; {}"),
-        ("linewidth", "linewidth_max", "linewidth &le; {} Hz"),
+    linewidth = describe_linewidth_max(getattr(config, "linewidth_max", None), getattr(config, "linewidth_max_ppm", None))
+    for metric, value, template in (
+        ("crlb", getattr(config, "crlb_max", None), "CRLB &le; {}%"),
+        ("snr", getattr(config, "snr_min", None), "SNR &ge; {}"),
+        ("linewidth", linewidth, "linewidth &le; {}"),
     ):
         if applied and metric not in applied:
             continue
-        value = getattr(config, attribute, None)
         if value is not None:
             parts.append(template.format(value))
     criteria = ", ".join(parts) if parts else "no per-voxel quality thresholds"

@@ -8,6 +8,7 @@ import nibabel as nib
 import numpy as np
 
 from mrsiprep.mrsi.quality import _safe_mean, _safe_median, make_quality_masks
+from mrsiprep.mrsi.quantification_tools import QuantificationToolError
 
 
 def _vol(values):
@@ -31,6 +32,7 @@ def _config(root: Path, **overrides):
         overwrite=True,
         snr_min=5.0,
         linewidth_max=0.1,
+        linewidth_max_ppm=None,
         crlb_max=20.0,
         quantification_tool="lcmodel",
         linewidth_unit="Hz",
@@ -126,6 +128,61 @@ class MakeQualityMasksTests(unittest.TestCase):
             np.testing.assert_array_equal(
                 _read(qcmasks["CrPCr"]).astype(bool), _vol([1, 1, 0, 1, 1, 1, 1, 1]).astype(bool)
             )
+
+    def _linewidth_mask(self, root, lw_values, field_strength=3.0, **config):
+        brain = _save(root / "brain.nii.gz", [1] * 8)
+        met = _save(root / "met.nii.gz", [1] * 8)
+        lw = _save(root / "lw.nii.gz", lw_values)
+        metadata = {"CommonMetadata": {"MagneticFieldStrength": field_strength}} if field_strength else None
+        qcmasks, _ = make_quality_masks(
+            _config(root, **config), "S001", "V1", {"CrPCr": met}, {}, None, lw, brain, metadata
+        )
+        return _read(qcmasks["CrPCr"]).astype(bool)
+
+    def test_ppm_map_against_the_ppm_default_threshold(self):
+        # LCModel-style FWHM in ppm vs the 0.1 ppm default: both converted to
+        # Hz at 3 T, so typical 0.04 ppm voxels pass. This was the bug where
+        # 0.1 was compared as if it were Hz and every voxel failed.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mask = self._linewidth_mask(
+                Path(tmpdir), [0.04, 0.09, 0.11, 0.2, 0, 0, 0, 0],
+                linewidth_max=None, linewidth_max_ppm=0.1, linewidth_unit="ppm",
+            )
+            np.testing.assert_array_equal(mask, _vol([1, 1, 0, 0, 1, 1, 1, 1]).astype(bool))
+
+    def test_hz_map_against_the_ppm_default_threshold(self):
+        # 0.1 ppm at 3 T is 12.77 Hz.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mask = self._linewidth_mask(
+                Path(tmpdir), [5, 12.7, 12.9, 20, 0, 0, 0, 0],
+                linewidth_max=None, linewidth_max_ppm=0.1, linewidth_unit="Hz",
+            )
+            np.testing.assert_array_equal(mask, _vol([1, 1, 0, 0, 1, 1, 1, 1]).astype(bool))
+
+    def test_ppm_threshold_scales_with_field_strength(self):
+        # 0.1 ppm at 7 T is 29.8 Hz, so 20 Hz now passes.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mask = self._linewidth_mask(
+                Path(tmpdir), [5, 20, 29.0, 31, 0, 0, 0, 0], field_strength=7.0,
+                linewidth_max=None, linewidth_max_ppm=0.1, linewidth_unit="Hz",
+            )
+            np.testing.assert_array_equal(mask, _vol([1, 1, 1, 0, 1, 1, 1, 1]).astype(bool))
+
+    def test_explicit_hz_threshold_overrides_the_ppm_one(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mask = self._linewidth_mask(
+                Path(tmpdir), [5, 8, 9, 20, 0, 0, 0, 0],
+                linewidth_max=8.0, linewidth_max_ppm=0.1, linewidth_unit="Hz",
+            )
+            np.testing.assert_array_equal(mask, _vol([1, 1, 0, 0, 1, 1, 1, 1]).astype(bool))
+
+    def test_ppm_threshold_without_field_strength_raises(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with self.assertRaisesRegex(QuantificationToolError, "0.1 ppm.*MagneticFieldStrength"):
+                self._linewidth_mask(
+                    Path(tmpdir), [5, 8, 9, 20, 0, 0, 0, 0], field_strength=None,
+                    linewidth_max=None, linewidth_max_ppm=0.1, linewidth_unit="Hz",
+                )
 
     def test_crlb_threshold_is_inclusive_at_the_maximum(self):
         with tempfile.TemporaryDirectory() as tmpdir:

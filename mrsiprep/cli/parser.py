@@ -246,8 +246,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Upstream spectral-fitting tool that produced the CRLB/SNR/linewidth maps. Required: pass this "
         "explicitly, or add \"QuantificationTool\" to CommonMetadata in mrsinmrs.json. MRSIPrep's quality "
-        "thresholds assume LCModel's convention (CRLB as %%, SNR via peak height over residual noise SD, "
-        "linewidth in Hz); 'lcmodel', 'fsl-mrs', and 'osprey' (LCModel-wrapper mode only) are verified to "
+        "thresholds assume LCModel's convention (CRLB as %%, SNR via peak height over residual noise SD; "
+        "linewidth units are declared separately with --linewidth-unit); 'lcmodel', 'fsl-mrs', and 'osprey' "
+        "(LCModel-wrapper mode only) are verified to "
         "already match it, so no rescaling is applied. Use 'custom' for any other tool (including TARQUIN, "
         "jMRUI, or Osprey's native fitting engine, whose conventions were not verified as equivalent) -- "
         "MRSIPrep performs no rescaling for 'custom', and you are solely responsible for ensuring your maps "
@@ -301,8 +302,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--linewidth-max",
         type=float,
         default=None,
-        help=f"Maximum per-voxel linewidth (FWHM) to include a voxel, when 'linewidth' is in --quality-metrics. "
-        f"Defaults to the acquired nucleus's curated value (--nucleus; {QUALITY_DEFAULTS['linewidth_max']} for 1H).",
+        help=f"Maximum per-voxel linewidth (FWHM) in Hz to include a voxel, when 'linewidth' is in --quality-metrics. "
+        f"Defaults to the acquired nucleus's curated value in ppm (--nucleus; {QUALITY_DEFAULTS['linewidth_max_ppm']} ppm "
+        "for 1H), converted to Hz at CommonMetadata's MagneticFieldStrength (12.8 Hz at 3 T).",
     )
     mrsi_quality.add_argument(
         "--crlb-max",
@@ -802,6 +804,9 @@ def parse_args(argv: list[str] | None = None) -> MRSIPrepConfig:
         nucleus=args.nucleus,
         snr_min=args.snr_min,
         linewidth_max=args.linewidth_max,
+        # Not a CLI flag; set by a --config-preset (same route as
+        # space_resolutions below) or filled from the nucleus default.
+        linewidth_max_ppm=getattr(args, "linewidth_max_ppm", None),
         crlb_max=args.crlb_max,
         tissue_backend=args.tissue_backend,
         correct_mrsi_orientation=args.correct_mrsi_orientation,

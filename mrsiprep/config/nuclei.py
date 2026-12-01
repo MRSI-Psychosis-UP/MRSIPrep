@@ -39,7 +39,9 @@ _REQUIRED_ENTRY_KEYS = {
     "notes",
     "source",
 }
-_REQUIRED_QUALITY_KEYS = {"snr_min", "linewidth_max", "crlb_max"}
+# Linewidth is curated in ppm (field-independent); it is converted to Hz per
+# recording at its MagneticFieldStrength before thresholding.
+_REQUIRED_QUALITY_KEYS = {"snr_min", "linewidth_max_ppm", "crlb_max"}
 _VALID_STATUSES = {"curated", "uncurated"}
 
 

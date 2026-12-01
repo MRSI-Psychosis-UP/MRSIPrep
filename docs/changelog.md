@@ -1,5 +1,38 @@
 # Changelog
 
+## 2.2.16
+
+### Quality masking
+
+- Fixed the linewidth threshold. The 1H default (0.1) is a ppm value but was
+  compared against linewidth maps already converted to Hz, so with
+  `LinewidthUnit: ppm` every voxel failed the linewidth check. The default is
+  now stored as `linewidth_max_ppm` in `nuclei.json` and converted to Hz per
+  recording at its `MagneticFieldStrength` (12.8 Hz at 3 T, 29.8 Hz at 7 T).
+  An explicit `--linewidth-max` is still in Hz and takes precedence.
+- The `nature-comms-2025` and `imaging-neurosci-2026` presets now set
+  `linewidth_max_ppm: 0.1`, the criterion those studies used.
+- **Check your `LinewidthUnit`.** LCModel reports FWHM in ppm. If you declared
+  `"LinewidthUnit": "Hz"` for LCModel output (the command builder's former
+  default), linewidth was effectively compared in ppm and nearly every voxel
+  will now pass. Change it to `"ppm"`.
+- Reports show the linewidth threshold in the unit it was set in.
+
+### Command Builder GUI
+
+- A dataset folder, raw MRSI folder or `mrsinmrs.json` that does not exist on
+  the machine running the builder now shows a warning instead of blocking
+  Next, so commands can be built for another machine. Only the preflight
+  check stays disabled in that case.
+- The `mrsinmrs.json` template and the batch-import wizard default
+  `LinewidthUnit` to `ppm`, matching the default `lcmodel` tool.
+
+### Demo dataset
+
+- SynthMRSI-Project has a new Zenodo version that runs the documented demo
+  as-is: `mrsinmrs.json` is in `derivatives/mrsi-orig/` and declares
+  `QuantificationTool`, `LinewidthUnit` and `CRLBUnit`.
+
 ## 2.2.15
 
 ### Packaging

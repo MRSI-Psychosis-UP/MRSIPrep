@@ -186,7 +186,14 @@ class NucleusResolutionTests(unittest.TestCase):
     def test_proton_thresholds_are_unchanged_by_default(self):
         # The headline regression guard for moving these out of defaults.py.
         cfg = _config()
-        self.assertEqual((cfg.snr_min, cfg.linewidth_max, cfg.crlb_max), (4.0, 0.1, 20.0))
+        self.assertEqual((cfg.snr_min, cfg.linewidth_max_ppm, cfg.crlb_max), (4.0, 0.1, 20.0))
+        # The linewidth default is ppm; it is converted to Hz per recording,
+        # so no Hz threshold is fixed at config time.
+        self.assertIsNone(cfg.linewidth_max)
+
+    def test_explicit_hz_linewidth_max_suppresses_the_ppm_default(self):
+        cfg = _config(linewidth_max=15.0)
+        self.assertEqual((cfg.linewidth_max, cfg.linewidth_max_ppm), (15.0, None))
 
     def test_explicit_nucleus_is_canonicalized(self):
         cfg = _config(nucleus="phosphorus", snr_min=2.0, linewidth_max=0.3, crlb_max=50.0)
@@ -210,7 +217,7 @@ class NucleusResolutionTests(unittest.TestCase):
         cfg = _config(snr_min=9.5)
         self.assertEqual(cfg.snr_min, 9.5)
         # ...and the ones left unset still come from the nucleus table.
-        self.assertEqual((cfg.linewidth_max, cfg.crlb_max), (0.1, 20.0))
+        self.assertEqual((cfg.linewidth_max_ppm, cfg.crlb_max), (0.1, 20.0))
 
     def test_uncurated_nucleus_without_explicit_thresholds_raises(self):
         with self.assertRaisesRegex(ValueError, "No curated voxel-quality thresholds for 31P"):

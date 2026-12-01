@@ -26,12 +26,11 @@ The raw MRSI data lives at:
 derivatives/mrsi-orig/sub-XX/ses-01/
 ```
 
-Acquisition metadata is required at `derivatives/mrsi-orig/mrsinmrs.json`,
-alongside the subject directories, or through `--mrsinmrs-file`. Older
-dataset archives can include it at the BIDS root instead; move that file
-into `derivatives/mrsi-orig/` or select it explicitly. For plain Docker with
-the `/data` mount below, append `--mrsinmrs-file /data/mrsinmrs.json` if
-using such an older archive.
+Acquisition metadata ships at `derivatives/mrsi-orig/mrsinmrs.json`,
+alongside the subject directories, where MRSIPrep looks for it. It declares
+`QuantificationTool: lcmodel`, `LinewidthUnit: ppm` and `CRLBUnit: percent`.
+Versions before 1.1.0 kept it at the BIDS root without those fields, which
+current MRSIPrep rejects; download the current version below instead.
 The [input guide](docs/inputs.md#acquisition-metadata-mrsinmrsjson) describes
 the JSON layout and cites the original MRSinMRS recommendations.
 
@@ -58,13 +57,13 @@ no regeneration support.
 ## Download
 
 ```bash
-curl -L -o SynthMRSI-Project.zip "https://zenodo.org/records/22014466/files/SynthMRSI-Project.zip"
+curl -L -o SynthMRSI-Project.zip "https://zenodo.org/records/24714617/files/SynthMRSI-Project.zip"
 unzip SynthMRSI-Project.zip -d SynthMRSI-Project
 ```
 
 The zip has no top-level wrapper folder -- its contents (`dataset_description.json`, `sub-01`...`sub-32`, `derivatives/`, etc.) sit flat at its root -- so `-d SynthMRSI-Project` is required to land them inside a `SynthMRSI-Project/` directory instead of scattering them into your current working directory.
 
-The record id in that URL (`22014466`) is this specific version's id, since
+The record id in that URL (`24714617`, version 1.1.0) is this specific version's id, since
 Zenodo's direct-file-download route needs one -- unlike the DOI below, it
 does **not** auto-resolve to the latest version and will need updating the
 next time this dataset is republished. If the download 404s, get the current

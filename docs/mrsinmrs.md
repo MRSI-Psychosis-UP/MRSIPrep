@@ -18,7 +18,7 @@ objects) are accepted at the top level. Put shared fields in
 {
   "CommonMetadata": {
     "QuantificationTool": "lcmodel",
-    "LinewidthUnit": "Hz",
+    "LinewidthUnit": "ppm",
     "CRLBUnit": "percent",
     "Nucleus": "1H",
     "SequenceName": "YOUR_SEQUENCE_NAME",
@@ -66,10 +66,11 @@ thresholding:
 | `osprey` | Osprey's **LCModel-wrapper** output. |
 | `custom` | Other exports converted upstream to the expected convention. |
 
-The current registry expects CRLB in **percent**, SNR as **peak height over
-residual-noise SD**, and linewidth in **Hz**. All current handlers leave
-values unchanged: selecting a tool does not convert units or change
-thresholds. Check your export convention, including for listed tools.
+The current registry expects CRLB in **percent** and SNR as **peak height
+over residual-noise SD**. Linewidth is compared in **Hz**, after converting
+from the unit declared in `LinewidthUnit` (below); LCModel reports FWHM in
+ppm, FSL-MRS in Hz. All current handlers leave values unchanged: selecting
+a tool does not convert units or change thresholds. Check your export convention, including for listed tools.
 Use `custom` for unlisted workflows or Osprey's native fitter after
 preparing compatible maps; MRSIPrep supplies no conversion for them.
 
@@ -86,6 +87,10 @@ if it were Hz (or vice versa) would silently pass or fail the wrong voxels.
 |---|---|---|
 | `LinewidthUnit` | `Hz`, `ppm` | `ppm` is converted to Hz using `MagneticFieldStrength` (mandatory in `CommonMetadata` when `LinewidthUnit` is `ppm`) and the declared nucleus's Larmor frequency. Conversion is currently curated for `1H` only. |
 | `CRLBUnit` | `percent`, `permille` | Declared explicitly rather than assumed. `permille` (tenths of a percent, e.g. MRSQUARE `UNC_*` maps where `99` means 9.9%) is divided by 10 when the maps are copied into the derivatives tree; every later step reads those percent copies. |
+
+The default `1H` linewidth threshold is curated as **0.1 ppm** and converted
+to Hz at each recording's `MagneticFieldStrength` (12.8 Hz at 3 T, 29.8 Hz
+at 7 T). An explicit `--linewidth-max` is taken as Hz and overrides it.
 
 `SNRUnit` is optional and not currently used for conversion — SNR is
 treated as unitless regardless of what, if anything, is declared.

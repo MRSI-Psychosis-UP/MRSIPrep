@@ -9,7 +9,7 @@ jobs:
     timeout-minutes: 300
     env:
       MRSIPREP_E2E_DATA_DIR: ${{ github.workspace }}/SynthMRSI-Project
-      SYNTHMRSI_PROJECT_URL: https://zenodo.org/records/21477048/files/SynthMRSI-Project.zip
+      SYNTHMRSI_PROJECT_URL: https://zenodo.org/records/24714617/files/SynthMRSI-Project.zip
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -30,7 +30,7 @@ jobs:
       - name: Download SynthMRSI-Project dataset
         run: |
           curl -fL -o SynthMRSI-Project.zip "${SYNTHMRSI_PROJECT_URL}"
-          unzip -q SynthMRSI-Project.zip -d "${{ github.workspace }}"
+          unzip -q SynthMRSI-Project.zip -d "${MRSIPREP_E2E_DATA_DIR}"
 
       - name: Decode FreeSurfer license
         env:

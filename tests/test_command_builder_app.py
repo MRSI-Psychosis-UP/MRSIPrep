@@ -221,6 +221,33 @@ class WizardValidationGatingTests(unittest.TestCase):
         markdown_text = " ".join(el.value for el in at.get("markdown"))
         self.assertIn("FreeSurfer license", markdown_text)
 
+    def test_dataset_folder_on_another_machine_does_not_block_next(self):
+        # Commands are often built on a laptop and run on a server that has
+        # the data, so a path missing here must warn, not gate the wizard.
+        at = _new_app()
+        _choose_outcome(at, "normalize")
+        _fill_data_step(at, bids_dir="/cluster/project/not-on-this-machine")
+        next_buttons = [b for b in at.button if b.key == "wizard_next_btn"]
+        self.assertFalse(next_buttons[0].disabled)
+
+    def test_review_offers_the_command_but_not_preflight_for_a_remote_dataset(self):
+        at = _new_app()
+        _choose_outcome(at, "normalize")
+        _fill_data_step(at, bids_dir="/cluster/project/not-on-this-machine")
+        _goto_step(at, 2)
+        at.selectbox(key="wizard_field_ref_met").set_value("CrPCr").run()
+        _goto_step(at, 3)
+        self.assertEqual(list(at.exception), [])
+        success_messages = " ".join(el.value for el in at.get("success"))
+        self.assertIn("Ready to copy", success_messages)
+        codes = list(at.code)
+        self.assertEqual(len(codes), 1)
+        self.assertIn("/cluster/project/not-on-this-machine", codes[0].value)
+        warnings = " ".join(w.value for w in at.warning)
+        self.assertIn("not found on this machine", warnings)
+        preflight = next(b for b in at.button if b.key == "wizard_run_preflight_btn")
+        self.assertTrue(preflight.disabled)
+
     def test_chimera_mode_with_license_unblocks_review(self):
         at = _new_app()
         _choose_outcome(at, "parcellation")

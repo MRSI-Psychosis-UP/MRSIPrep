@@ -15,7 +15,7 @@ maps. It is released under CC0:
 
 ```bash
 curl -L -o SynthMRSI-Project.zip \
-  "https://zenodo.org/records/22014466/files/SynthMRSI-Project.zip"
+  "https://zenodo.org/records/24714617/files/SynthMRSI-Project.zip"
 unzip SynthMRSI-Project.zip -d SynthMRSI-Project
 ```
 
@@ -23,11 +23,11 @@ The archive has no enclosing directory, so keep `-d SynthMRSI-Project`.
 The direct download URL identifies a specific dataset version; the concept
 DOI above provides the available versions if that URL changes.
 
-Acquisition metadata is required at
-`SynthMRSI-Project/derivatives/mrsi-orig/mrsinmrs.json`. If an older archive
-places it at `SynthMRSI-Project/mrsinmrs.json`, add
-`--mrsinmrs-file SynthMRSI-Project/mrsinmrs.json` to both commands below,
-or move the file into `derivatives/mrsi-orig/` first. See
+This version (1.1.0) ships its acquisition metadata at
+`SynthMRSI-Project/derivatives/mrsi-orig/mrsinmrs.json`, where MRSIPrep
+looks for it. Earlier versions kept it at the dataset root and lack the
+`QuantificationTool`, `LinewidthUnit` and `CRLBUnit` fields MRSIPrep now
+requires, so use the link above rather than an older download. See
 [Acquisition metadata](inputs.md#acquisition-metadata-mrsinmrsjson).
 
 ## Validate one recording

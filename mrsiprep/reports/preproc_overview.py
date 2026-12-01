@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from mrsiprep.mrsi.quantification_tools import describe_linewidth_max
+
 # Human-readable label per STEP_SEQUENCE node name, in execution order --
 # a static chain diagram, since the actual per-recording Nipype graph is
 # only ever built when running through the Nipype engine (not e.g. under
@@ -43,7 +45,11 @@ _PARAM_ROWS = (
     ("Parcellation mode", "parcellation_mode", str),
     ("Atlas", "atlas", str),
     ("SNR min", "snr_min", str),
-    ("Linewidth max", "linewidth_max", str),
+    (
+        "Linewidth max",
+        None,
+        lambda config: str(describe_linewidth_max(getattr(config, "linewidth_max", None), getattr(config, "linewidth_max_ppm", None))),
+    ),
     ("CRLB max", "crlb_max", str),
     ("Biharmonic spike filtering", "filter_biharmonic", str),
     ("Spike percentile", "spike_percentile", str),

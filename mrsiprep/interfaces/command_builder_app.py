@@ -1461,19 +1461,19 @@ def _compute_field_statuses(values: dict, positional_values: dict) -> dict[str, 
     Returns {dest: (level, message)}, level one of "ok"/"warn"/"block".
 
     Blocking checks (gate the Review step's "Ready to copy" state and the
-    per-step Next button): bids_dir/output_dir empty or missing on disk,
-    --metabolites empty, --ref-met empty once metabolites is non-empty,
-    chimera mode without --fs-license, atlas mode missing --custom-atlas/
-    --custom-atlas-lut. Everything else present here warns without
-    blocking -- a dest with no entry at all is implicitly "ok" (nothing to
-    say about it)."""
+    per-step Next button): bids_dir/output_dir empty, --metabolites empty,
+    --ref-met empty once metabolites is non-empty, chimera mode without
+    --fs-license, atlas mode missing --custom-atlas/--custom-atlas-lut.
+    Paths missing on this machine only warn: the command is often built on
+    one machine and run on another that has the data. A dest with no entry
+    at all is implicitly "ok" (nothing to say about it)."""
     statuses: dict[str, tuple[str, str]] = {}
 
     bids_dir = positional_values.get("bids_dir") or ""
     if not bids_dir:
         statuses["bids_dir"] = ("block", "Required: choose your BIDS dataset folder.")
     elif not Path(bids_dir).exists():
-        statuses["bids_dir"] = ("block", f"Folder not found: {bids_dir}")
+        statuses["bids_dir"] = ("warn", _not_on_this_machine("Dataset folder", bids_dir))
     else:
         statuses["bids_dir"] = ("ok", "Found.")
 
@@ -1505,13 +1505,20 @@ def _compute_field_statuses(values: dict, positional_values: dict) -> dict[str, 
 
     mrsinmrs_file = values.get("--mrsinmrs-file")
     if mrsinmrs_file and not Path(mrsinmrs_file).exists():
-        statuses["mrsinmrs_file"] = ("warn", f"File not found yet: {mrsinmrs_file}")
+        statuses["mrsinmrs_file"] = ("warn", _not_on_this_machine("mrsinmrs.json", mrsinmrs_file))
 
     mrsi_input_dir = values.get("--mrsi-input-dir")
     if mrsi_input_dir and not Path(mrsi_input_dir).exists():
-        statuses["mrsi_input_dir"] = ("warn", f"Folder not found yet: {mrsi_input_dir}")
+        statuses["mrsi_input_dir"] = ("warn", _not_on_this_machine("Raw MRSI folder", mrsi_input_dir))
 
     return statuses
+
+
+def _not_on_this_machine(what: str, path: str) -> str:
+    return (
+        f"{what} not found on this machine: {path}. That's fine if you'll run the command on the "
+        "machine that has the data; the preflight check needs it here."
+    )
 
 
 def _wizard_blocking_messages(statuses: dict[str, tuple[str, str]]) -> list[str]:
@@ -1755,7 +1762,7 @@ def _render_wizard_data_step(optionals: list[argparse.Action], positionals: list
         bids_dir = st.text_input(f"{bids_label} (bids_dir)", help=bids_help, key=bids_dir_key)
         _wizard_shadow_set("bids_dir", bids_dir)
         if bids_dir and not Path(bids_dir).exists():
-            st.caption(f":red[Folder not found: {bids_dir}]")
+            st.caption(":orange[Not found on this machine.] Fine if the command will run on the machine with the data.")
         elif bids_dir:
             st.caption(":green[Found.]")
     with col2:
@@ -1795,7 +1802,7 @@ def _render_wizard_data_step(optionals: list[argparse.Action], positionals: list
         if mrsi_space_dirs:
             st.caption(":green[✓ Found:] " + ", ".join(f"`{p.name}`" for p in mrsi_space_dirs))
         else:
-            st.caption(f":red[No derivatives/mrsi-* folder found under {effective_mrsi_input_dir}]")
+            st.caption(f":orange[No derivatives/mrsi-* folder found on this machine under {effective_mrsi_input_dir}.]")
     default_mrsinmrs_file = (
         f"{effective_mrsi_input_dir.rstrip('/')}/derivatives/mrsi-orig/mrsinmrs.json" if effective_mrsi_input_dir else ""
     )
@@ -1811,7 +1818,7 @@ def _render_wizard_data_step(optionals: list[argparse.Action], positionals: list
         if Path(effective_mrsinmrs_file).is_file():
             st.caption(":green[✓ Found.]")
         else:
-            st.caption(f":red[Not found yet: {effective_mrsinmrs_file}]")
+            st.caption(":orange[Not found on this machine.]")
 
     st.subheader("Which participants?")
     _render_participant_selection(
@@ -2032,10 +2039,16 @@ def _render_wizard_review_step(optionals: list[argparse.Action], positionals: li
         "Checks the existence and validity of the input files (T1w, raw MRSI maps, mrsinmrs.json) "
         "for every recording matched above -- no Docker, no processing, nothing written to disk."
     )
-    preflight_ready = not blocking
+    data_here = bool(positional_values.get("bids_dir")) and Path(positional_values["bids_dir"]).exists()
+    preflight_ready = not blocking and data_here
+    if blocking:
+        preflight_help = "Fill in every required field above to enable this."
+    elif not data_here:
+        preflight_help = "The dataset folder isn't on this machine. Run the command with --validate-only where the data is instead."
+    else:
+        preflight_help = None
     if st.button(
-        "Run preflight check", key="wizard_run_preflight_btn", disabled=not preflight_ready,
-        help="Fill in every required field above to enable this." if not preflight_ready else None,
+        "Run preflight check", key="wizard_run_preflight_btn", disabled=not preflight_ready, help=preflight_help,
     ):
         progress_bar = st.progress(0.0, text="Checking inputs...")
 
@@ -2059,7 +2072,7 @@ def _render_wizard_review_step(optionals: list[argparse.Action], positionals: li
 MRSINMRS_EXAMPLE_JSON = """{
   "CommonMetadata": {
     "QuantificationTool": "lcmodel",
-    "LinewidthUnit": "Hz",
+    "LinewidthUnit": "ppm",
     "CRLBUnit": "percent",
     "Nucleus": "1H",
     "SequenceName": "YOUR_SEQUENCE_NAME",
@@ -2104,7 +2117,8 @@ BATCH_IMPORT_DEFAULTS: dict = {
     "mrsi_subfolders": [],
     "mrsinmrs_mode": "create", "mrsinmrs_existing_path": "",
     "mrsinmrs_quantification_tool": SUPPORTED_QUANTIFICATION_TOOLS[0] if SUPPORTED_QUANTIFICATION_TOOLS else "",
-    "mrsinmrs_linewidth_unit": SUPPORTED_LINEWIDTH_UNITS[0] if SUPPORTED_LINEWIDTH_UNITS else "",
+    # Matches the default tool (lcmodel), which reports FWHM in ppm.
+    "mrsinmrs_linewidth_unit": "ppm",
     "mrsinmrs_crlb_unit": SUPPORTED_CRLB_UNITS[0] if SUPPORTED_CRLB_UNITS else "",
     "mrsinmrs_nucleus": DEFAULT_NUCLEUS, "mrsinmrs_sequence_name": "",
     "mrsinmrs_te": None, "mrsinmrs_tr": None, "mrsinmrs_flip_angle": None, "mrsinmrs_field_strength": None,
@@ -2585,6 +2599,8 @@ def _render_batch_import_mrsinmrs_step(state: dict) -> None:
             crlb_unit_key = "wizard_batch_mrsinmrs_crlb_unit"
             st.session_state.setdefault(crlb_unit_key, state.get("mrsinmrs_crlb_unit", ""))
             crlb_unit = st.selectbox("CRLB unit", list(SUPPORTED_CRLB_UNITS), key=crlb_unit_key)
+
+        st.caption("LCModel reports FWHM in ppm; FSL-MRS reports it in Hz.")
 
         nucleus = state.get("mrsinmrs_nucleus", DEFAULT_NUCLEUS)
         st.caption(f"Nucleus: **{nucleus}** (chosen in the MRSI scan step).")

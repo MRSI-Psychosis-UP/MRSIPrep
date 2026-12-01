@@ -2,9 +2,11 @@
 
 MRSIPrep's quality thresholds (``--crlb-max``, ``--snr-min``,
 ``--linewidth-max``) assume the LCModel convention: CRLB as a percentage of
-the fitted amplitude, SNR as peak height over residual noise SD, and
-linewidth in Hz. Declaring the upstream quantification tool lets MRSIPrep
-rescale a tool's native output onto that convention before thresholding.
+the fitted amplitude and SNR as peak height over residual noise SD.
+Linewidth is compared in Hz; its stored unit is declared separately (see
+below), since LCModel itself reports FWHM in ppm. Declaring the upstream
+quantification tool lets MRSIPrep rescale a tool's native output onto that
+convention before thresholding.
 
 Only tools whose scale was verified against a primary source (the tool's
 own manual or source code) are supported with automatic rescaling; see
@@ -124,25 +126,56 @@ def normalize_crlb_to_percent(values: np.ndarray, unit: str) -> np.ndarray:
     return values if factor == 1.0 else values * factor
 
 
+def ppm_to_hz(values, nucleus: str, field_strength_t: float | None, what: str = "LinewidthUnit is \"ppm\""):
+    """Hz = ppm * gyromagnetic ratio (MHz/T) * field strength (T).
+
+    :param what: Names the ppm quantity in error messages.
+    :raises QuantificationToolError: If the field strength is missing, or
+        this nucleus has no curated Larmor frequency -- refusing to guess,
+        same stance as :mod:`mrsiprep.config.nuclei`.
+    """
+    if field_strength_t is None:
+        raise QuantificationToolError(f"{what} but no MagneticFieldStrength is declared in mrsinmrs.json; it is required to convert ppm to Hz.")
+    mhz_per_t = _GYROMAGNETIC_MHZ_PER_T.get(nucleus)
+    if mhz_per_t is None:
+        raise QuantificationToolError(f"{what} cannot be converted to Hz for nucleus {nucleus!r}: no gyromagnetic ratio is curated for it. Report linewidth in Hz instead, or contribute a curated value.")
+    return values * mhz_per_t * field_strength_t
+
+
 def normalize_linewidth_to_hz(values: np.ndarray, unit: str, nucleus: str, field_strength_t: float | None) -> np.ndarray:
     """Convert a loaded linewidth map to Hz, MRSIPrep's internal convention.
 
     :param unit: As resolved by :func:`resolve_linewidth_unit` ("Hz" or "ppm").
     :param field_strength_t: ``MagneticFieldStrength`` from mrsinmrs.json;
         required (and only meaningful) when ``unit == "ppm"``.
-    :raises QuantificationToolError: If ``unit == "ppm"`` and either the
-        field strength is missing, or this nucleus has no known Larmor
-        frequency to convert with -- refusing to guess, same stance as
-        :mod:`mrsiprep.config.nuclei`.
     """
     if unit == "Hz":
         return values
-    if field_strength_t is None:
-        raise QuantificationToolError("LinewidthUnit is \"ppm\" but no MagneticFieldStrength is declared in mrsinmrs.json; it is required to convert ppm to Hz.")
-    mhz_per_t = _GYROMAGNETIC_MHZ_PER_T.get(nucleus)
-    if mhz_per_t is None:
-        raise QuantificationToolError(f"LinewidthUnit \"ppm\" cannot be converted to Hz for nucleus {nucleus!r}: no gyromagnetic ratio is curated for it. Report linewidth in Hz instead, or contribute a curated value.")
-    return values * mhz_per_t * field_strength_t
+    return ppm_to_hz(values, nucleus, field_strength_t)
+
+
+def resolve_linewidth_max_hz(linewidth_max: float | None, linewidth_max_ppm: float | None, nucleus: str, field_strength_t: float | None) -> float | None:
+    """The linewidth threshold in Hz that a recording's map is compared against.
+
+    An explicit ``linewidth_max`` (``--linewidth-max``) is already in Hz. A
+    ppm threshold (a nucleus default or a preset's ``linewidth_max_ppm``) is
+    converted at the recording's field strength, so the same 0.1 ppm
+    criterion means 12.8 Hz at 3 T and 29.8 Hz at 7 T.
+    """
+    if linewidth_max is not None:
+        return linewidth_max
+    if linewidth_max_ppm is None:
+        return None
+    return float(ppm_to_hz(linewidth_max_ppm, nucleus, field_strength_t, what=f"The linewidth threshold is {linewidth_max_ppm} ppm"))
+
+
+def describe_linewidth_max(linewidth_max: float | None, linewidth_max_ppm: float | None) -> str | None:
+    """Human-readable linewidth threshold for reports, in the unit it was set in."""
+    if linewidth_max is not None:
+        return f"{linewidth_max} Hz"
+    if linewidth_max_ppm is not None:
+        return f"{linewidth_max_ppm} ppm"
+    return None
 
 
 @dataclass(frozen=True)
@@ -155,10 +188,10 @@ class QuantificationToolSpec:
     notes: str
 
 
-# All three verified tools already report CRLB as %, SNR as peak-height /
-# residual-noise-SD, and linewidth in Hz -- the same convention MRSIPrep's
-# thresholds assume -- so every scale function here is presently the
-# identity. They are kept as separate, named entries (rather than one
+# All three verified tools already report CRLB as % and SNR as peak-height /
+# residual-noise-SD -- the same convention MRSIPrep's thresholds assume --
+# so every scale function here is presently the identity. Linewidth units
+# (ppm for LCModel, Hz for FSL-MRS) are handled by LinewidthUnit, not here. They are kept as separate, named entries (rather than one
 # shared "verified" tool) so a future tool needing a real conversion only
 # adds one new entry, and so each is independently traceable to the source
 # that verified it.
@@ -169,7 +202,7 @@ _TOOLS: dict[str, QuantificationToolSpec] = {
         crlb_scale=_identity,
         snr_scale=_identity,
         linewidth_scale=_identity,
-        notes="Reference convention: CRLB as %SD, SNR via peak height over residual-noise SD, linewidth in Hz.",
+        notes="Reference convention: CRLB as %SD, SNR via peak height over residual-noise SD. FWHM is reported in ppm (declare LinewidthUnit \"ppm\").",
     ),
     "fsl-mrs": QuantificationToolSpec(
         name="fsl-mrs",

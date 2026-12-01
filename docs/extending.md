@@ -19,7 +19,7 @@ and the alias spellings used to find a metabolite's map. Both are data.
 "13C": {
   "display_name": "Carbon-13",
   "aliases": ["13C", "C13", "carbon"],
-  "quality_defaults": {"snr_min": 2.0, "linewidth_max": 0.3, "crlb_max": 40.0},
+  "quality_defaults": {"snr_min": 2.0, "linewidth_max_ppm": 0.3, "crlb_max": 40.0},
   "metabolite_aliases": {"Pyruvate": ["Pyruvate", "Pyr"], "Lactate": ["Lactate", "Lac"]},
   "status": "curated",
   "notes": "Thresholds from <study>, <n> subjects at 3T.",
@@ -58,9 +58,10 @@ assumes a ¹H water reference, and gating that per nucleus is not yet done.
 
 ## Adding a quantification-tool scaling
 
-MRSIPrep's CRLB/SNR/linewidth thresholds assume the LCModel convention:
-CRLB as a percentage of the fitted amplitude, SNR as peak height over
-residual-noise SD, and linewidth in Hz (see
+MRSIPrep's CRLB/SNR thresholds assume the LCModel convention: CRLB as a
+percentage of the fitted amplitude and SNR as peak height over
+residual-noise SD. Linewidth is compared in Hz after converting from the
+declared `LinewidthUnit` (see
 [Quantification tool conventions](mrsinmrs.md#quantification-tool-conventions)).
 `--quantification-tool` is a small registry in
 `mrsiprep/mrsi/quantification_tools.py` mapping a tool name to three

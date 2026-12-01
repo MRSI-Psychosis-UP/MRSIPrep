@@ -8,7 +8,7 @@
   "metabolites": ["CrPCr", "GluGln", "GPCPCh", "NAANAAG", "Ins"],
   "quality_metrics": ["snr", "linewidth"],
   "snr_min": 4.0,
-  "linewidth_max": 0.1,
+  "linewidth_max_ppm": 0.1,
   "crlb_max": 20.0,
   "tissue_backend": "existing",
   "registration_backend": "ants",

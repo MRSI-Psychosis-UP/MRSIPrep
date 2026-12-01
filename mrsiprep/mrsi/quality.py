@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from mrsiprep.io.naming import mrsi_derivative
-from mrsiprep.mrsi.quantification_tools import get_tool, normalize_linewidth_to_hz
+from mrsiprep.mrsi.quantification_tools import get_tool, normalize_linewidth_to_hz, resolve_linewidth_max_hz
 from mrsiprep.utils.images import load_3d_data, save_nifti
 from mrsiprep.utils.tables import write_tsv
 
@@ -30,9 +30,14 @@ def make_quality_masks(config, subject: str, session: str | None, metabolite_map
     brain = brain_data.astype(bool)
     snr = tool.snr_scale(load_3d_data(snr_map, dtype=np.float32, label="SNR map")[1]) if snr_map and snr_map.exists() else None
     linewidth = None
+    linewidth_max_hz = None
     if linewidth_map and linewidth_map.exists():
+        field_strength = _field_strength(mrsinmrs_resolved)
         linewidth = tool.linewidth_scale(load_3d_data(linewidth_map, dtype=np.float32, label="linewidth map")[1])
-        linewidth = normalize_linewidth_to_hz(linewidth, config.linewidth_unit, config.nucleus, _field_strength(mrsinmrs_resolved))
+        linewidth = normalize_linewidth_to_hz(linewidth, config.linewidth_unit, config.nucleus, field_strength)
+        linewidth_max_hz = resolve_linewidth_max_hz(
+            config.linewidth_max, config.linewidth_max_ppm, config.nucleus, field_strength
+        )
     qcmasks: dict[str, Path] = {}
     rows = []
 
@@ -42,8 +47,8 @@ def make_quality_masks(config, subject: str, session: str | None, metabolite_map
         crlb = tool.crlb_scale(load_3d_data(crlb_maps[met], dtype=np.float32, label=f"{met} CRLB map")[1]) if met in crlb_maps and crlb_maps[met].exists() else None
         if snr is not None:
             mask &= snr >= config.snr_min
-        if linewidth is not None:
-            mask &= linewidth <= config.linewidth_max
+        if linewidth is not None and linewidth_max_hz is not None:
+            mask &= linewidth <= linewidth_max_hz
         if crlb is not None:
             mask &= crlb <= config.crlb_max
         out = mrsi_derivative(config.derivative_dir, subject, session, space="MRSI", met=met, desc="qcmask", suffix_override="mask")
