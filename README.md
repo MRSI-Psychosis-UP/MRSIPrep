@@ -56,6 +56,42 @@ MRSIPrep was designed according to four main principles:
 See [Read the Docs](https://mrsiprep.readthedocs.io/en/stable/) for the full
 workflow architecture and quality-control framework.
 
+## Validated Acquisitions
+
+MRSIPrep has been run end to end on the acquisitions below, and their
+regional metabolic profiles were compared across cohorts in the MRSIPrep
+preprint ([Lucchetti et al., 2026](https://doi.org/10.64898/2026.09.11.750896)).
+All were acquired on Siemens scanners and quantified with LCModel.
+
+| Sequence | Field | Scanner (site) | Cohort (n) | Sequence reference |
+|---|---|---|---|---|
+| 3D Cartesian CS-SENSE ¹H-FID-MRSI | 3 T | Siemens Prisma Fit (Lausanne) | Lausanne3T-FID (12) | Céléreau et al., 2026, *Imaging Neuroscience*, [doi:10.1162/imag.a.1276](https://doi.org/10.1162/imag.a.1276) |
+| 3D Cartesian CS-SENSE ¹H-FID-MRSI | 3 T | Siemens TrioTim (Geneva) | Geneva3T-FID (59) | Céléreau et al., 2026 |
+| 3D ECCENTRIC ¹H-FID-MRSI | 3 T | Siemens Prisma Fit (Lausanne) | Lausanne3T-ECCENTRIC (15) | Klauser et al., 2024, *Imaging Neuroscience*, [doi:10.1162/imag_a_00313](https://doi.org/10.1162/imag_a_00313) |
+| 3D ECCENTRIC ¹H-FID-MRSI | 7 T | Siemens Terra.X (Geneva) | Geneva7T-ECCENTRIC (26) | Klauser et al., 2024 |
+| 3D concentric-ring FID-MRSI (CRT-FID-MRSI) | 7 T | Siemens MAGNETOM 7 T (Vienna) | Vienna7T-FID (5, [public data](https://doi.org/10.5281/zenodo.4382176)) | Hangel et al., 2021, *NMR in Biomedicine*, [doi:10.1002/nbm.4596](https://doi.org/10.1002/nbm.4596) |
+
+Here, validated means the full pipeline ran and regional profiles
+replicated across cohorts
+([Cross-site/sequence profiles](https://mrsiprep.readthedocs.io/en/stable/cross_sequence_benchmark.html)).
+It does not establish agreement of absolute concentrations across scanners.
+
+**Not yet validated.** MRSIPrep accepts any acquisition delivered as NIfTI
+metabolite and quality maps, but it has not yet been tested on these:
+
+| Acquisition | Reference |
+|---|---|
+| Echo-planar spectroscopic imaging (EPSI), e.g. the MIDAS whole-brain protocol | Maudsley et al., 2009, *Magn Reson Med*, [doi:10.1002/mrm.21875](https://doi.org/10.1002/mrm.21875); Posse et al., 2013, *J Magn Reson Imaging*, [doi:10.1002/jmri.23945](https://doi.org/10.1002/jmri.23945) |
+| SPICE (subspace-based MRSI) | Lam et al., 2016, *Magn Reson Med*, [doi:10.1002/mrm.26460](https://doi.org/10.1002/mrm.26460); Li et al., 2026, *Nature*, [doi:10.1038/s41586-026-10475-x](https://doi.org/10.1038/s41586-026-10475-x) |
+| Spiral MRSI | Esmaeili et al., 2021, *J Magn Reson Imaging*, [doi:10.1002/jmri.27437](https://doi.org/10.1002/jmri.27437) |
+| GE and Philips scanners | |
+| FSL-MRS or Osprey quantification (declared with `QuantificationTool`) | |
+| Non-proton nuclei (³¹P, ²H), which ship without curated quality thresholds | |
+
+If you run MRSIPrep on one of these, please
+[open an issue](https://github.com/MRSI-Psychosis-UP/MRSIPrep/issues) with
+your `mrsinmrs.json` so it can be added here.
+
 ## Repository Structure
 
 The `mrsiprep/` package is organized by processing stage, matching the
