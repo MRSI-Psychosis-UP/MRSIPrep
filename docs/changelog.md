@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.2.18
+
+### Documentation
+
+- Corrected the reference for the 3D Cartesian CS-SENSE ¹H-FID-MRSI sequence
+  in the validated-acquisitions table to Klauser et al., 2022, *NMR in
+  Biomedicine* (doi:10.1002/nbm.4615), the paper that introduced it.
+- Moved the validated-acquisitions section to the end of the documentation
+  home page and after "Use Cases" in the README. No code changes.
+
 ## 2.2.17
 
 ### Documentation

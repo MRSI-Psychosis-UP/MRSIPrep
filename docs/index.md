@@ -56,6 +56,20 @@ See [Parcellation, profiles, and connectivity](usage_parcellation.md) for
 examples. Tissue processing, output spaces, and experimental corrections
 are configured separately.
 
+## Find the right guide
+
+| Task | Read |
+|---|---|
+| Choose settings or reproduce a published configuration | [Configuration and presets](configuration.md) |
+| Understand algorithms and processing assumptions | [Processing methods](methods.md) |
+| Assess runtime and validation evidence | [Validation overview](validation.md) |
+| Look up a flag or file format | [CLI reference](cli_reference.md) and [Derivative formats](data_reference.md) |
+| Diagnose a failed or unexpected run | [Troubleshooting](troubleshooting.md) |
+| Extend the pipeline | [Architecture](architecture.md) and [Extending MRSIPrep](extending.md) |
+
+For background, dependencies, and licensing, see [About MRSIPrep](about.md).
+For research use, see [How to cite](citing.md).
+
 ## Validated acquisitions
 
 MRSIPrep has been run end to end on the acquisitions below, and their
@@ -65,8 +79,8 @@ All were acquired on Siemens scanners and quantified with LCModel.
 
 | Sequence | Field | Scanner (site) | Cohort (n) | Sequence reference |
 |---|---|---|---|---|
-| 3D Cartesian CS-SENSE ¹H-FID-MRSI | 3 T | Siemens Prisma Fit (Lausanne) | Lausanne3T-FID (12) | Céléreau et al., 2026, *Imaging Neuroscience*, [doi:10.1162/imag.a.1276](https://doi.org/10.1162/imag.a.1276) |
-| 3D Cartesian CS-SENSE ¹H-FID-MRSI | 3 T | Siemens TrioTim (Geneva) | Geneva3T-FID (59) | Céléreau et al., 2026 |
+| 3D Cartesian CS-SENSE ¹H-FID-MRSI | 3 T | Siemens Prisma Fit (Lausanne) | Lausanne3T-FID (12) | Klauser et al., 2022, *NMR in Biomedicine*, [doi:10.1002/nbm.4615](https://doi.org/10.1002/nbm.4615) |
+| 3D Cartesian CS-SENSE ¹H-FID-MRSI | 3 T | Siemens TrioTim (Geneva) | Geneva3T-FID (59) | Klauser et al., 2022 |
 | 3D ECCENTRIC ¹H-FID-MRSI | 3 T | Siemens Prisma Fit (Lausanne) | Lausanne3T-ECCENTRIC (15) | Klauser et al., 2024, *Imaging Neuroscience*, [doi:10.1162/imag_a_00313](https://doi.org/10.1162/imag_a_00313) |
 | 3D ECCENTRIC ¹H-FID-MRSI | 7 T | Siemens Terra.X (Geneva) | Geneva7T-ECCENTRIC (26) | Klauser et al., 2024 |
 | 3D concentric-ring FID-MRSI (CRT-FID-MRSI) | 7 T | Siemens MAGNETOM 7 T (Vienna) | Vienna7T-FID (5, [public data](https://doi.org/10.5281/zenodo.4382176)) | Hangel et al., 2021, *NMR in Biomedicine*, [doi:10.1002/nbm.4596](https://doi.org/10.1002/nbm.4596) |
@@ -94,20 +108,6 @@ maps, but it has not yet been tested on these:
 If you run MRSIPrep on one of these, please
 [open an issue](https://github.com/MRSI-Psychosis-UP/MRSIPrep/issues) with
 your `mrsinmrs.json` so it can be added here.
-
-## Find the right guide
-
-| Task | Read |
-|---|---|
-| Choose settings or reproduce a published configuration | [Configuration and presets](configuration.md) |
-| Understand algorithms and processing assumptions | [Processing methods](methods.md) |
-| Assess runtime and validation evidence | [Validation overview](validation.md) |
-| Look up a flag or file format | [CLI reference](cli_reference.md) and [Derivative formats](data_reference.md) |
-| Diagnose a failed or unexpected run | [Troubleshooting](troubleshooting.md) |
-| Extend the pipeline | [Architecture](architecture.md) and [Extending MRSIPrep](extending.md) |
-
-For background, dependencies, and licensing, see [About MRSIPrep](about.md).
-For research use, see [How to cite](citing.md).
 
 ```{toctree}
 :maxdepth: 1
