@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.2.17
+
+### Documentation
+
+- The README and documentation home page list the acquisitions MRSIPrep has
+  been validated on (sequence, field strength, scanner, cohort size and
+  sequence reference) and those not yet validated: EPSI, SPICE, spiral MRSI,
+  GE and Philips scanners, FSL-MRS and Osprey quantification, and non-proton
+  nuclei. No code changes.
+
 ## 2.2.16
 
 ### Quality masking
