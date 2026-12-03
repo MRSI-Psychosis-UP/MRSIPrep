@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.19
+
+### Documentation
+
+- Merged the validated and not-yet-validated acquisitions into one table
+  with a Status column, in the README and on the documentation home page.
+  No code changes.
+
 ## 2.2.18
 
 ### Documentation
