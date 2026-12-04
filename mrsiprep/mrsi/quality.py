@@ -16,11 +16,19 @@ from mrsiprep.utils.tables import write_tsv
 _FIELD_STRENGTH_KEYS = ("MagneticFieldStrength", "FieldStrength")
 
 
-def _field_strength(mrsinmrs: dict | None) -> float | None:
-    common = (mrsinmrs or {}).get("CommonMetadata") or {}
-    for key in _FIELD_STRENGTH_KEYS:
-        if key in common:
-            return float(common[key])
+def _field_strength(mrsinmrs_resolved: dict | None) -> float | None:
+    """Field strength (T) from a recording's resolved MRSinMRS metadata.
+
+    ``make_quality_masks`` receives :func:`mrsiprep.io.mrsinmrs.resolve_mrsinmrs`
+    output: CommonMetadata already merged with the recording's Recordings entry
+    into one flat dict, so the keys sit at the top level. A raw parsed file
+    (keys under "CommonMetadata") is still accepted.
+    """
+    resolved = mrsinmrs_resolved or {}
+    for source in (resolved, resolved.get("CommonMetadata") or {}):
+        for key in _FIELD_STRENGTH_KEYS:
+            if key in source:
+                return float(source[key])
     return None
 
 

@@ -7,7 +7,8 @@ from types import SimpleNamespace
 import nibabel as nib
 import numpy as np
 
-from mrsiprep.mrsi.quality import _safe_mean, _safe_median, make_quality_masks
+from mrsiprep.io.mrsinmrs import resolve_mrsinmrs
+from mrsiprep.mrsi.quality import _field_strength, _safe_mean, _safe_median, make_quality_masks
 from mrsiprep.mrsi.quantification_tools import QuantificationToolError
 
 
@@ -133,7 +134,9 @@ class MakeQualityMasksTests(unittest.TestCase):
         brain = _save(root / "brain.nii.gz", [1] * 8)
         met = _save(root / "met.nii.gz", [1] * 8)
         lw = _save(root / "lw.nii.gz", lw_values)
-        metadata = {"CommonMetadata": {"MagneticFieldStrength": field_strength}} if field_strength else None
+        # What the workflow passes: resolve_mrsinmrs output (flat), not the raw file.
+        parsed = {"CommonMetadata": {"MagneticFieldStrength": field_strength}} if field_strength else None
+        metadata = resolve_mrsinmrs(parsed, "S001", "V1")
         qcmasks, _ = make_quality_masks(
             _config(root, **config), "S001", "V1", {"CrPCr": met}, {}, None, lw, brain, metadata
         )
@@ -183,6 +186,26 @@ class MakeQualityMasksTests(unittest.TestCase):
                     Path(tmpdir), [5, 8, 9, 20, 0, 0, 0, 0], field_strength=None,
                     linewidth_max=None, linewidth_max_ppm=0.1, linewidth_unit="Hz",
                 )
+
+    def test_field_strength_is_read_from_resolved_metadata(self):
+        # Regression: resolve_mrsinmrs flattens CommonMetadata, and the QC step
+        # used to look only under "CommonMetadata", so a declared field strength
+        # was reported missing and every ppm linewidth threshold failed.
+        parsed = {"CommonMetadata": {"MagneticFieldStrength": 3.0, "TE": 0.78}}
+        self.assertEqual(_field_strength(resolve_mrsinmrs(parsed, "S001", "V1")), 3.0)
+
+    def test_field_strength_from_a_recordings_entry_overrides_common(self):
+        parsed = {
+            "CommonMetadata": {"MagneticFieldStrength": 3.0},
+            "Recordings": [{"sub": "S001", "ses": "V1", "MagneticFieldStrength": 7.0}],
+        }
+        self.assertEqual(_field_strength(resolve_mrsinmrs(parsed, "S001", "V1")), 7.0)
+        self.assertEqual(_field_strength(resolve_mrsinmrs(parsed, "S002", "V1")), 3.0)
+
+    def test_field_strength_still_accepts_a_raw_parsed_file(self):
+        self.assertEqual(_field_strength({"CommonMetadata": {"FieldStrength": 3}}), 3.0)
+        self.assertIsNone(_field_strength(None))
+        self.assertIsNone(_field_strength({"TE": 0.78}))
 
     def test_crlb_threshold_is_inclusive_at_the_maximum(self):
         with tempfile.TemporaryDirectory() as tmpdir:
