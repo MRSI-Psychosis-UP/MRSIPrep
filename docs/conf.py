@@ -89,6 +89,10 @@ smartquotes = False
 master_doc = "index"
 exclude_patterns = ["_build", "Thumbs.db", ".DS_Store", "benchmark_smoothing.md"]
 
+# Published at the site root so index.md can embed it; only the video, not the
+# animation's source scripts next to it.
+html_extra_path = ["animation/mrsiprep_pipeline.mp4"]
+
 html_theme = "sphinx_rtd_theme"
 html_theme_options = {
     "collapse_navigation": True,

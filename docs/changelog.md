@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.21
+
+### Documentation
+
+- Added a 3-minute pipeline overview video, embedded on the documentation
+  home page and linked from the README (demo-video badge and a link next to
+  the Read the Docs pointer). No code changes.
+
 ## 2.2.20
 
 ### Quality masking

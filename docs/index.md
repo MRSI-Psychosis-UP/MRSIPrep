@@ -5,6 +5,11 @@ as a Docker BIDS App and produces registered metabolite maps, regional
 profiles, quality-control reports, and machine-readable provenance for
 downstream analyses.
 
+<video id="pipeline-video" controls preload="metadata" width="100%">
+  <source src="mrsiprep_pipeline.mp4" type="video/mp4">
+  Your browser cannot play this video. <a href="mrsiprep_pipeline.mp4">Download the MRSIPrep pipeline overview (MP4, 24 MB)</a>.
+</video>
+
 Documentation for MRSIPrep **{{ release }}**.
 
 [![e2e full pipeline](https://img.shields.io/github/actions/workflow/status/MRSI-Psychosis-UP/MRSIPrep/e2e-full-pipeline.yml?label=e2e%20full%20pipeline&color=success)](https://github.com/MRSI-Psychosis-UP/MRSIPrep/actions/workflows/e2e-full-pipeline.yml)
