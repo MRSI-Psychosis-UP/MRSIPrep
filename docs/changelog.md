@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.2.20
+
+### Quality masking
+
+- Fixed a regression from 2.2.16: the QC step looked for
+  `MagneticFieldStrength` only under `CommonMetadata`, but it receives the
+  recording's resolved (flattened) metadata, so the field strength was
+  always reported missing. Every run with a linewidth map and no explicit
+  `--linewidth-max` stopped with "no MagneticFieldStrength is declared",
+  including the documented demo. A `MagneticFieldStrength` set for one
+  recording under `Recordings` is now honoured as well.
+
 ## 2.2.19
 
 ### Documentation
