@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import csv
 import html
 import json
 import mimetypes
@@ -50,11 +51,13 @@ from mrsiprep.interfaces.bids_import import (
     scan_mrsi_subfolders,
 )
 from mrsiprep.io.mrsinmrs import load_mrsinmrs
+from mrsiprep.utils.misc import read_participant_pairs
 from mrsiprep.utils.version import mrsiprep_version
 from mrsiprep.config.chimera_schemes import (
     SUPRA_REGION_LABELS,
     SUPRA_REGIONS,
     build_scheme_code,
+    parse_scheme_code,
     valid_letters,
 )
 from mrsiprep.config.nuclei import DEFAULT_NUCLEUS, NucleusError, available_nuclei, metabolite_aliases
@@ -67,7 +70,6 @@ EXCLUDED_FLAGS = {"--hello-world", "--help", "-h"}
 # Analysis-step outcome-card thumbnails (see _render_wizard_analysis_step).
 WIZARD_ASSETS_DIR = Path(__file__).parent / "assets"
 WIZARD_NORMALIZE_THUMBNAIL = WIZARD_ASSETS_DIR / "wizard_normalize_thumbnail.svg"
-WIZARD_PARCELLATION_THUMBNAIL = WIZARD_ASSETS_DIR / "wizard_parcellation_thumbnail.png"
 WIZARD_CREATE_INPUTS_THUMBNAIL = WIZARD_ASSETS_DIR / "wizard_create_inputs_thumbnail.png"
 WIZARD_THUMBNAIL_HEIGHT_PX = 220
 
@@ -683,12 +685,33 @@ def _render_check(ok: bool, missing_hint: str = "") -> None:
         )
 
 
+def _participant_tokens(path_str: str) -> list[str]:
+    """The recordings a participants file names, as --participant-label tokens
+    ('S001' or 'S001_ses-V1'), read with MRSIPrep's own parser so the choices
+    match what a run would process. Empty if the file is missing or unreadable."""
+    path = Path(path_str) if path_str else None
+    if path is None or not path.is_file():
+        return []
+    try:
+        pairs = read_participant_pairs(path)
+    except (OSError, ValueError, UnicodeDecodeError, csv.Error):
+        return []
+    return [f"{sub}_ses-{ses}" if ses else sub for sub, ses in pairs]
+
+
 def _render_participants_widget(
-    action: argparse.Action, bids_dir: str, key_prefix: str = "field_", label: str | None = None
+    action: argparse.Action, bids_dir: str, key_prefix: str = "field_", label: str | None = None,
+    default_selected: list[str] | None = None,
 ):
     """Text input for --participants plus a "View" button that previews the
     TSV/CSV's first rows, since a bad/mistyped subject-session list here
     silently filters out every subject rather than erroring loudly.
+
+    Below it, a multiselect of the file's recordings lets the user process a
+    subset: returns ``(participants_path_or_None, selected_tokens)``, and a
+    non-empty selection is emitted as --participant-label instead of
+    --participants. `default_selected` re-seeds that selection when the
+    widget is rendered again (the wizard's shadow copy).
 
     Live-autocompletes to <bids_dir>/participants_allsessions.tsv (the file
     BIDSLayout.discover_recordings() itself falls back to) until the
@@ -756,7 +779,22 @@ def _render_participants_widget(
                 )
             except Exception as exc:  # noqa: BLE001 -- best-effort preview, any parse error is shown as-is
                 st.error(f"Could not preview {path}: {exc}")
-    return path_str if (custom and path_str) else None
+
+    selected: list[str] = []
+    tokens = _participant_tokens(path_str)
+    if tokens:
+        sel_key = f"{key}_selected"
+        if sel_key not in st.session_state:
+            st.session_state[sel_key] = [t for t in (default_selected or []) if t in tokens]
+        selected = st.multiselect(
+            "Process only these recordings",
+            tokens,
+            key=sel_key,
+            placeholder=f"All {len(tokens)} recordings in the file",
+            help="Leave empty to process every recording in the file. Picking some passes just those "
+            "with --participant-label instead of the whole file.",
+        )
+    return (path_str if (custom and path_str) else None), list(selected)
 
 
 # mrsiprep's own recommended --chimera-scheme default: not the same as each
@@ -797,10 +835,31 @@ def _render_chimera_scheme_picker(
         by_region[region] = selected
 
     code = build_scheme_code(by_region)
-    st.code(code, language=None)
+    # Several schemes can be built in one run (--chimera-scheme takes a comma list):
+    # "Add" collects them; with none added, the scheme composed above is used.
+    added_key = f"{key_prefix}chimera_added_schemes"
+    added = st.session_state.setdefault(added_key, [])
+    col_code, col_add = st.columns([4, 1])
+    col_code.code(code, language=None)
+    if col_add.button("Add this scheme", key=f"{key_prefix}chimera_add_scheme", disabled=code in added):
+        added.append(code)
+    if added:
+        st.caption("Schemes in the command (each one is built):")
+        for scheme in list(added):
+            col_s, col_rm = st.columns([4, 1])
+            col_s.code(scheme, language=None)
+            if col_rm.button("Remove", key=f"{key_prefix}chimera_remove_{scheme}"):
+                added.remove(scheme)
+                st.rerun()
+    else:
+        st.caption("Add schemes to build several Chimera parcellations in one run; with none added, the scheme above is used.")
+    schemes = list(added) or [code]
 
     scale_value, grow_value = None, None
-    cortical_letter = by_region["Cortical"]
+    # --chimera-scale only applies to multi-resolution cortices (e.g. Lausanne):
+    # offer it for the first selected scheme that has one.
+    cortical_letters = [parse_scheme_code(s)["Cortical"] for s in schemes]
+    cortical_letter = next((c for c in cortical_letters if valid_letters("Cortical")[c]["scales"]), cortical_letters[0])
     cortical_info = valid_letters("Cortical")[cortical_letter]
     scales = cortical_info["scales"]
     if scales:
@@ -826,7 +885,7 @@ def _render_chimera_scheme_picker(
         key=f"{key_prefix}chimera_grow_adaptive",
     ))
 
-    return code, scale_value, grow_value
+    return ",".join(schemes), scale_value, grow_value
 
 
 def _render_atlas_widget(
@@ -835,42 +894,35 @@ def _render_atlas_widget(
     label: str | None = None,
     default_override: str | None = None,
 ):
-    """Dropdown of every bundled atlas actually found under mrsiprep/data/atlas/
+    """Multiselect of every bundled atlas actually found under mrsiprep/data/atlas/
     (instead of a free-text field defaulting to one hardcoded name), plus the
     parameterized synthetic choices --atlas also accepts (custom/schaefer<N>/
-    mist197/cubic<N>mm).
+    mist197/cubic<N>mm). Several atlases can be picked (--atlas takes a comma
+    list, each resolved independently), and an unlisted name can be typed in.
 
     `key_prefix` isolates this widget's session-state keys from another
     caller rendering the same flag elsewhere (see _render_participants_widget).
     `label` optionally overrides the displayed label (defaults to
     `_dest_label(action)`, preserving every existing call site's behavior).
 
-    `default_override` seeds the selectbox's `index=` directly (e.g. from the
-    wizard's shadow copy) instead of the caller writing to this widget's
-    session_state key before calling in -- Streamlit forbids setting a
-    widget's session_state key on the same run it's also given an `index=`
-    default, which raised exactly this warning/error when the wizard's
-    --atlas handling did that."""
+    `default_override` (a comma list, e.g. the wizard's shadow copy) seeds the
+    selection through `default=` instead of the caller writing to this
+    widget's session_state key before calling in -- Streamlit forbids setting
+    a widget's session_state key on the same run it's also given a default."""
     from mrsiprep.parcellation.atlas_registry import available_bundled_atlases
 
     label = label if label is not None else _dest_label(action)
     bundled = available_bundled_atlases()
     synthetic = ["custom", "schaefer100", "schaefer400", "schaefer1000", "mist197", "cubic10mm"]
-    options = bundled + synthetic + ["(custom value...)"]
-    fallback_default = action.default if action.default in options else options[0]
-    default = default_override if default_override in options else fallback_default
-    key = f"{key_prefix}{action.dest}"
-    selected = st.selectbox(
-        label, options, index=options.index(default),
-        help=(action.help or "").strip(), key=key,
+    options = bundled + synthetic
+    default = [a for a in (default_override or "").split(",") if a] or [action.default if action.default in options else options[0]]
+    options += [a for a in default if a not in options]
+    selected = st.multiselect(
+        label, options, default=default, key=f"{key_prefix}{action.dest}", accept_new_options=True,
+        help=(action.help or "").strip() + " Pick several to build each parcellation in one run; type a name "
+        "(e.g. 'schaefer200', 'cubic15mm') to use one not listed.",
     )
-    if selected == "(custom value...)":
-        return st.text_input(
-            f"{label} (custom value)",
-            help="e.g. 'schaefer200', 'cubic15mm', or another bundled/registered atlas name not listed above.",
-            key=f"{key}_custom",
-        ) or None
-    return selected
+    return ",".join(selected) or None
 
 
 def _widget_for(
@@ -1264,12 +1316,22 @@ def _render_participant_selection(
             if shadow_participants:
                 st.session_state[f"{participants_key}_custom"] = True
                 st.session_state[participants_key] = shadow_participants
-        participants_value = _render_participants_widget(
-            participants_action, bids_dir, key_prefix=WIZARD_KEY_PREFIX, label=label
+        participants_value, selected = _render_participants_widget(
+            participants_action, bids_dir, key_prefix=WIZARD_KEY_PREFIX, label=label,
+            default_selected=_wizard_shadow_get("participants_selected") or [],
         )
         _wizard_shadow_set("participants", participants_value)
+        _wizard_shadow_set("participants_selected", selected)
     else:
         st.caption("Every subject/session found under the dataset folder will be processed.")
+
+
+def _participants_summary() -> str:
+    mode = _wizard_shadow_get("participant_mode") or "All participants"
+    n_selected = len(_wizard_shadow_get("participants_selected") or [])
+    if mode == "Use a participant file" and n_selected:
+        return f"{mode} ({n_selected} recording{'s' if n_selected != 1 else ''} selected)"
+    return mode
 
 
 def _wizard_label_help_args(dest: str, action: argparse.Action) -> tuple[str, str]:
@@ -1498,7 +1560,7 @@ def _compute_field_statuses(values: dict, positional_values: dict) -> dict[str, 
     parcellation_mode = values.get("--parcellation-mode")
     if parcellation_mode == "chimera" and not values.get("--fs-license"):
         statuses["fs_license"] = ("block", "Required for the 'chimera' parcellation method: a FreeSurfer license.txt.")
-    elif parcellation_mode == "atlas" and values.get("--atlas") == "custom" and (
+    elif parcellation_mode == "atlas" and "custom" in str(values.get("--atlas") or "").split(",") and (
         not values.get("--custom-atlas") or not values.get("--custom-atlas-lut")
     ):
         statuses["custom_atlas"] = ("block", "Required for a custom atlas: both --custom-atlas and --custom-atlas-lut.")
@@ -1561,8 +1623,11 @@ def _collect_wizard_values(
         if session_label:
             values["--session-label"] = session_label
     elif participant_mode == "Use a participant file":
+        selected = _wizard_shadow_get("participants_selected") or []
         participants = _wizard_shadow_get("participants")
-        if participants:
+        if selected:
+            values["--participant-label"] = list(selected)
+        elif participants:
             values["--participants"] = participants
 
     t1_pattern = _wizard_shadow_get("t1_pattern")
@@ -1625,16 +1690,13 @@ def _collect_wizard_values(
 
 
 def _render_wizard_analysis_step() -> None:
-    """Step 1: three outcome cards, replacing the old Standardized/Custom
-    top-level tab choice as the first thing a user sees. The two processing
-    outcomes ("normalize"/"parcellation") emit the exact same --steps value
-    -- none at all, i.e. the full 20-step pipeline always runs -- confirmed
-    against STEP_DEPENDENCIES/validate_step_order (see this file's module
-    docstring context and the plan). "wizard_outcome" governs whether
-    Processing's parcellation/connectivity expander opens collapsed-light or
-    expanded-foregrounded by default for those two; it is never read by
-    _build_command. The third outcome, "create_inputs", is a different kind
-    of tool entirely (mrsiprep-import, a separate host-side command with no
+    """Step 1: two outcome cards, replacing the old Standardized/Custom
+    top-level tab choice as the first thing a user sees. "normalize" runs the
+    full pipeline (no --steps); parcellation method and connectivity are
+    chosen in Processing's "Parcellation and connectivity" section, since a
+    separate card for them ran the very same pipeline and only confused the
+    choice. "create_inputs" is a different kind of tool entirely
+    (mrsiprep-import, a separate host-side command with no
     --metabolites/--ref-met/pipeline config at all) and routes to its own
     self-contained mini-flow (_render_wizard_create_inputs_outcome) instead
     of the shared Data/Processing/Review steps."""
@@ -1649,27 +1711,13 @@ def _render_wizard_analysis_step() -> None:
         st.subheader("Normalize metabolite maps")
         st.write(
             "Prepare and coregister metabolite maps into standard space, with the full quality "
-            "control report. A lightweight parcellation runs automatically for QC."
+            "control report. Choose the parcellation (SynthSeg, atlases or Chimera) and metabolic "
+            "connectivity under Processing."
         )
         if st.button("Choose this", key="wizard_outcome_normalize", type=(
             "primary" if st.session_state[outcome_key] == "normalize" else "secondary"
         )):
             st.session_state[outcome_key] = "normalize"
-            st.session_state["wizard_step"] = 1
-            st.rerun()
-    with st.container(border=True):
-        if WIZARD_PARCELLATION_THUMBNAIL.exists():
-            _render_wizard_thumbnail(WIZARD_PARCELLATION_THUMBNAIL)
-        st.subheader("Parcellation and connectivity")
-        st.write(
-            "Same underlying pipeline, plus a guided choice of parcellation method (including "
-            "the heavier FreeSurfer-based Chimera parcellation) and metabolic connectivity "
-            "output, foregrounded as an active decision in Processing."
-        )
-        if st.button("Choose this", key="wizard_outcome_parcellation", type=(
-            "primary" if st.session_state[outcome_key] == "parcellation" else "secondary"
-        )):
-            st.session_state[outcome_key] = "parcellation"
             st.session_state["wizard_step"] = 1
             st.rerun()
     with st.container(border=True):
@@ -1688,7 +1736,6 @@ def _render_wizard_analysis_step() -> None:
     if st.session_state[outcome_key]:
         outcome_titles = {
             "normalize": "Normalize metabolite maps",
-            "parcellation": "Parcellation and connectivity",
             "create_inputs": "Create MRSIprep inputs",
         }
         st.success(
@@ -1935,10 +1982,8 @@ def _render_wizard_flag_group(
 def _render_wizard_processing_step(optionals: list[argparse.Action]) -> None:
     """Step 3: a one-line plain-language summary, --ref-met (populated from
     Data's chosen metabolites), then four collapsed-by-default expanders
-    grouping CUSTOM_STEP_FLAGS per plan §3. The "Parcellation and
-    connectivity" expander is the one place wizard_outcome changes
-    rendering: expanded by default for the "parcellation" outcome,
-    collapsed (never hidden -- parcellation always runs) otherwise."""
+    grouping CUSTOM_STEP_FLAGS per plan §3 (parcellation is never hidden:
+    it always runs)."""
     action_lookup = {_dest_label(a): a for a in optionals}
 
     st.header("Processing options")
@@ -1953,7 +1998,6 @@ def _render_wizard_processing_step(optionals: list[argparse.Action]) -> None:
     ref_met_action = action_lookup["--ref-met"]
     _render_ref_met_widget(ref_met_action, metabolites)
 
-    outcome = st.session_state.get("wizard_outcome")
     rendered_flags: set[str] = {"--metabolites"}
 
     with st.expander("Registration", expanded=False):
@@ -1968,7 +2012,7 @@ def _render_wizard_processing_step(optionals: list[argparse.Action]) -> None:
             flags.extend(CUSTOM_STEP_FLAGS[step])
         _render_wizard_flag_group(flags, action_lookup, rendered_flags)
 
-    with st.expander("Parcellation and connectivity", expanded=(outcome == "parcellation")):
+    with st.expander("Parcellation and connectivity", expanded=False):
         st.caption("Parcellation always runs (lightweight SynthSeg by default); these options are optional.")
         flags = []
         for step in PROCESSING_EXPANDER_STEP_GROUPS["Parcellation and connectivity"]:
@@ -2000,11 +2044,9 @@ def _render_wizard_review_step(optionals: list[argparse.Action], positionals: li
     st.header("Review and copy")
 
     metabolites = values.get("--metabolites") or []
-    participant_mode = _wizard_shadow_get("participant_mode") or "All participants"
+    participant_mode = _participants_summary()
     outcome = st.session_state.get("wizard_outcome")
-    outcome_label = {
-        "normalize": "Normalize metabolite maps", "parcellation": "Parcellation and connectivity",
-    }.get(outcome, "(not chosen)")
+    outcome_label = {"normalize": "Normalize metabolite maps"}.get(outcome, "(not chosen)")
 
     st.markdown(
         f"- **Analysis:** {outcome_label}\n"
@@ -2843,13 +2885,10 @@ def _render_wizard_sidebar_summary(statuses: dict[str, tuple[str, str]]) -> None
     with st.sidebar:
         st.subheader("MRSIPrep Command Builder")
         outcome = st.session_state.get("wizard_outcome")
-        outcome_label = {
-            "normalize": "Normalize metabolite maps", "parcellation": "Parcellation and connectivity",
-        }.get(outcome, "Not chosen yet")
+        outcome_label = {"normalize": "Normalize metabolite maps"}.get(outcome, "Not chosen yet")
         st.caption(f"**Analysis:** {outcome_label}")
 
-        participant_mode = _wizard_shadow_get("participant_mode") or "All participants"
-        st.caption(f"**Participants:** {participant_mode}")
+        st.caption(f"**Participants:** {_participants_summary()}")
 
         metabolites = _wizard_shadow_get("metabolites") or []
         st.caption(f"**Metabolites:** {len(metabolites)} selected")
@@ -3310,7 +3349,7 @@ def _render_preflight_result(result: dict) -> None:
             "Status": "OK" if status.status == "success" else "FAILED",
             "T1w": _OK_MARK if summary["t1"] else _MISSING_MARK,
             "MRSI maps": f"{summary['mrsi_found']}/{summary['mrsi_expected']}",
-            "CRLB": f"{summary['crlb_found']}/{summary['mrsi_expected']}",
+            "CRLB": f"{summary['crlb_found']}/{summary['crlb_expected']}",
             "SNR": _OK_MARK if summary["snr"] else _MISSING_MARK,
             "Linewidth": _OK_MARK if summary["fwhm"] else _MISSING_MARK,
             "Brain mask": _OK_MARK if summary["brainmask"] else _MISSING_MARK,

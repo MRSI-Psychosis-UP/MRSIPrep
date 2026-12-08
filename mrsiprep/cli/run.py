@@ -52,9 +52,11 @@ def _run_reports_only(config, logger) -> int:
     return 1 if failed and not succeeded else 0
 
 
-#: Native thread-pool limits honoured by the libraries the pipeline loads.
-#: ITK is set per-call in interfaces/ants.py; these cover the rest.
+#: Native thread-pool limits honoured by the libraries the pipeline loads. ITK
+#: (ANTsPy) reads its limit once, on its first use in the process, and ignores
+#: later changes, so it has to be set here before any image is read.
 _THREAD_LIMIT_VARS = (
+    "ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS",
     "OMP_NUM_THREADS",
     "OPENBLAS_NUM_THREADS",
     "MKL_NUM_THREADS",

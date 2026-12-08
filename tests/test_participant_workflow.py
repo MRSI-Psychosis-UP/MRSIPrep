@@ -200,6 +200,7 @@ class PreflightRowCellsTests(unittest.TestCase):
             "t1": True,
             "mrsi_found": 5,
             "mrsi_expected": 5,
+            "crlb_expected": 5,
             "crlb_found": 5,
             "snr": True,
             "fwhm": True,
@@ -237,7 +238,7 @@ class PreflightRowCellsTests(unittest.TestCase):
 
 class PreflightMissingItemsTests(unittest.TestCase):
     def _row(self, **overrides):
-        row = {"t1": True, "mrsi_found": 5, "mrsi_expected": 5, "crlb_found": 5, "snr": True, "fwhm": True, "tissue": "[green]p1[/green]"}
+        row = {"t1": True, "mrsi_found": 5, "mrsi_expected": 5, "crlb_expected": 5, "crlb_found": 5, "snr": True, "fwhm": True, "tissue": "[green]p1[/green]"}
         row.update(overrides)
         return row
 

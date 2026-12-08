@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from mrsiprep.config.nuclei import needs_crlb
 from mrsiprep.config.settings import MRSIPrepConfig
 from mrsiprep.io.bids import BIDSLayout
 from mrsiprep.io.loaders import MRSIInputs, load_mrsi_inputs
@@ -38,8 +39,9 @@ def _validate_metabolite_maps_present(config, subject: str, session: str | None,
 
 def _validate_quality_maps_present(config, subject: str, session: str | None, inputs: MRSIInputs) -> None:
     missing_quality = []
-    if "crlb" in config.quality_metrics and len(inputs.crlb_maps) < len(config.metabolites):
-        missing_quality.append("crlb")
+    missing_crlb = [met for met in config.metabolites if needs_crlb(met) and met not in inputs.crlb_maps]
+    if "crlb" in config.quality_metrics and missing_crlb:
+        missing_quality.append(f"crlb ({', '.join(missing_crlb)})")
     if "snr" in config.quality_metrics and inputs.snr_map is None:
         missing_quality.append("snr")
     if "linewidth" in config.quality_metrics and inputs.linewidth_map is None:

@@ -171,6 +171,9 @@ class NativeThreadLimitTests(unittest.TestCase):
             _apply_resolved_cpu_budget(self._config(nthreads=6), MagicMock())
             for name in _THREAD_LIMIT_VARS:
                 self.assertEqual(os.environ[name], "6", msg=name)
+        # ANTs registration ran on every core when ITK's limit was set per call
+        # instead: ITK fixes its thread pool on first use.
+        self.assertIn("ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS", _THREAD_LIMIT_VARS)
 
     def test_an_explicit_user_setting_is_not_overridden(self):
         """Someone tuning OMP_NUM_THREADS deliberately should keep their value."""

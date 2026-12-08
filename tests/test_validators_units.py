@@ -52,6 +52,18 @@ class ValidateQualityMapsPresentTests(unittest.TestCase):
         inputs = MRSIInputs(crlb_maps={"CrPCr": "x"}, snr_map="s", linewidth_map="f")
         _validate_quality_maps_present(self._config(["crlb", "snr", "linewidth"]), "S001", "V1", inputs)
 
+    def test_water_needs_no_crlb_map(self):
+        # Water is the reference signal; quantification never reports a CRLB for it.
+        config = SimpleNamespace(quality_metrics=["crlb"], metabolites=["CrPCr", "water", "Ins"])
+        inputs = MRSIInputs(crlb_maps={"CrPCr": "x", "Ins": "y"})
+        _validate_quality_maps_present(config, "S001", "V1", inputs)
+
+    def test_missing_crlb_names_the_metabolite_and_still_ignores_water(self):
+        config = SimpleNamespace(quality_metrics=["crlb"], metabolites=["CrPCr", "Water", "Ins"])
+        inputs = MRSIInputs(crlb_maps={"CrPCr": "x"})
+        with self.assertRaisesRegex(ValidationError, r"crlb \(Ins\)"):
+            _validate_quality_maps_present(config, "S001", "V1", inputs)
+
 
 class ValidateExistingTissueBackendTests(unittest.TestCase):
     def test_skipped_when_tissue_backend_is_not_existing(self):

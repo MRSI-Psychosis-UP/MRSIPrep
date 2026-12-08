@@ -8,12 +8,9 @@ as a live session), so there is no shared mutable state between tests.
 
 A central design invariant this file checks explicitly: there is only ONE
 pipeline (see the module's own docstring/comments in command_builder_app.py
-and the steps_registry.py STEP_SEQUENCE/STEP_DEPENDENCIES registry) -- both
-Analysis outcomes ("Normalize metabolite maps" / "Parcellation and
-connectivity") must produce a command with NO --steps flag. Only the
-advanced Custom Pipeline escape hatch ever emits --steps. A regression back
-toward a "two different step subsets" design would be caught by
-test_both_outcomes_emit_no_steps_flag below.
+and the steps_registry.py STEP_SEQUENCE/STEP_DEPENDENCIES registry) -- the
+"Normalize metabolite maps" outcome must produce a command with NO --steps
+flag. Only the advanced Custom Pipeline escape hatch ever emits --steps.
 """
 
 from __future__ import annotations
@@ -45,8 +42,7 @@ def _new_app() -> AppTest:
 
 
 def _choose_outcome(at: AppTest, outcome: str) -> AppTest:
-    key = "wizard_outcome_normalize" if outcome == "normalize" else "wizard_outcome_parcellation"
-    at.button(key=key).click().run()
+    at.button(key=f"wizard_outcome_{outcome}").click().run()
     return at
 
 
@@ -160,10 +156,6 @@ class WizardNoStepsInvariantTests(unittest.TestCase):
         command = self._build_and_get_command("normalize")
         self.assertNotIn("--steps", command)
 
-    def test_parcellation_outcome_emits_no_steps_flag(self):
-        command = self._build_and_get_command("parcellation")
-        self.assertNotIn("--steps", command)
-
     def test_custom_pipeline_escape_hatch_is_the_only_place_steps_is_emitted(self):
         at = _new_app()
         at.checkbox(key="wizard_advanced_steps_checkbox").set_value(True).run()
@@ -210,7 +202,7 @@ class WizardValidationGatingTests(unittest.TestCase):
 
     def test_chimera_mode_without_license_blocks_review(self):
         at = _new_app()
-        _choose_outcome(at, "parcellation")
+        _choose_outcome(at, "normalize")
         _fill_data_step(at)
         _goto_step(at, 2)
         at.selectbox(key="wizard_field_ref_met").set_value("CrPCr").run()
@@ -248,9 +240,89 @@ class WizardValidationGatingTests(unittest.TestCase):
         preflight = next(b for b in at.button if b.key == "wizard_run_preflight_btn")
         self.assertTrue(preflight.disabled)
 
+    def _review_command(self, at: AppTest) -> str:
+        _goto_step(at, 3)
+        self.assertEqual(list(at.exception), [])
+        codes = list(at.code)
+        self.assertEqual(len(codes), 1)
+        return codes[0].value
+
+    def _processing_step(self, at: AppTest) -> AppTest:
+        _choose_outcome(at, "normalize")
+        _fill_data_step(at)
+        _goto_step(at, 2)
+        at.selectbox(key="wizard_field_ref_met").set_value("CrPCr").run()
+        return at
+
+    def test_analysis_page_has_no_separate_parcellation_card(self):
+        at = _new_app()
+        keys = {b.key for b in at.button}
+        self.assertIn("wizard_outcome_normalize", keys)
+        self.assertNotIn("wizard_outcome_parcellation", keys)
+
+    def _participant_file_app(self, tsv: Path) -> AppTest:
+        at = _new_app()
+        _choose_outcome(at, "normalize")
+        _fill_data_step(at)
+        at.radio(key="wizard_field_participant_mode").set_value("Use a participant file").run()
+        at.checkbox(key="wizard_field_participants_custom").set_value(True).run()
+        at.text_input(key="wizard_field_participants").set_value(str(tsv)).run()
+        return at
+
+    def test_recordings_picked_from_a_participant_file_replace_the_whole_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tsv = Path(tmp) / "participants.tsv"
+            tsv.write_text("participant_id\tsession_id\nsub-01\tses-V1\nsub-02\tses-V1\nsub-03\tses-V2\n")
+            at = self._participant_file_app(tsv)
+            picker = at.multiselect(key="wizard_field_participants_selected")
+            self.assertEqual(picker.options, ["01_ses-V1", "02_ses-V1", "03_ses-V2"])
+            picker.set_value(["01_ses-V1", "03_ses-V2"]).run()
+            _goto_step(at, 2)
+            at.selectbox(key="wizard_field_ref_met").set_value("CrPCr").run()
+            command = self._review_command(at)
+            self.assertIn("--participant-label 01_ses-V1 03_ses-V2", command)
+            self.assertNotIn("--participants ", command)
+
+    def test_no_recording_picked_keeps_the_whole_participant_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tsv = Path(tmp) / "participants.tsv"
+            tsv.write_text("participant_id\tsession_id\nsub-01\tses-V1\nsub-02\tses-V1\n")
+            at = self._participant_file_app(tsv)
+            _goto_step(at, 2)
+            at.selectbox(key="wizard_field_ref_met").set_value("CrPCr").run()
+            command = self._review_command(at)
+            self.assertIn(f"--participants {tsv}", command)
+            self.assertNotIn("--participant-label", command)
+
+    def test_several_chimera_schemes_can_be_added(self):
+        from mrsiprep.config.chimera_schemes import valid_letters
+
+        at = self._processing_step(_new_app())
+        at.selectbox(key="wizard_field_parcellation_mode").set_value("chimera").run()
+        at.text_input(key="wizard_field_fs_license").set_value("/tmp/license.txt").run()
+        at.button(key="wizard_field_chimera_add_scheme").click().run()
+        cortex = at.selectbox(key="wizard_field_chimera_Cortical")
+        other = next(letter for letter in sorted(valid_letters("Cortical")) if letter != cortex.value)
+        cortex.set_value(other).run()
+        at.button(key="wizard_field_chimera_add_scheme").click().run()
+        command = self._review_command(at)
+        schemes = command.split("--chimera-scheme ")[1].split()[0].split(",")
+        self.assertEqual(len(schemes), 2)
+        self.assertNotEqual(schemes[0], schemes[1])
+        self.assertEqual(schemes[1][0], other)
+
+    def test_several_atlases_can_be_picked(self):
+        from mrsiprep.parcellation.atlas_registry import available_bundled_atlases
+
+        at = self._processing_step(_new_app())
+        at.selectbox(key="wizard_field_parcellation_mode").set_value("atlas").run()
+        picked = [available_bundled_atlases()[0], "gm_mesh_42mm"]
+        at.multiselect(key="wizard_field_atlas").set_value(picked).run()
+        self.assertIn(f"--atlas {','.join(picked)}", self._review_command(at))
+
     def test_chimera_mode_with_license_unblocks_review(self):
         at = _new_app()
-        _choose_outcome(at, "parcellation")
+        _choose_outcome(at, "normalize")
         _fill_data_step(at)
         _goto_step(at, 2)
         at.selectbox(key="wizard_field_ref_met").set_value("CrPCr").run()
@@ -857,8 +929,7 @@ class WizardRefMetDropdownTests(unittest.TestCase):
 
 class WizardParcellationExpanderTests(unittest.TestCase):
     """Parcellation always runs (SynthSeg by default) -- the expander must
-    never be hidden, only collapsed vs. expanded by default depending on
-    wizard_outcome."""
+    never be hidden; it starts collapsed like the other Processing sections."""
 
     def _expander_states(self, outcome: str) -> dict:
         at = _new_app()
@@ -872,10 +943,6 @@ class WizardParcellationExpanderTests(unittest.TestCase):
         self.assertIn("Parcellation and connectivity", states)
         self.assertFalse(states["Parcellation and connectivity"])
 
-    def test_parcellation_expander_present_and_expanded_for_parcellation_outcome(self):
-        states = self._expander_states("parcellation")
-        self.assertIn("Parcellation and connectivity", states)
-        self.assertTrue(states["Parcellation and connectivity"])
 
 
 class WizardCommandMatchesBuildCommandTests(unittest.TestCase):

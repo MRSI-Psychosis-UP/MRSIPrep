@@ -24,6 +24,7 @@ def _row(**overrides) -> dict:
         "t1": True,
         "mrsi_found": 5,
         "mrsi_expected": 5,
+        "crlb_expected": 5,
         "crlb_found": 5,
         "snr": True,
         "fwhm": True,
@@ -161,9 +162,14 @@ class PreflightMissingItemsTests(unittest.TestCase):
         self.assertIn("MRSI 2/5", items)
 
     def test_crlb_only_flagged_when_quality_metric_enabled(self):
-        row = _row(crlb_found=1, mrsi_expected=5)
+        row = _row(crlb_found=1, crlb_expected=5, mrsi_expected=5)
         self.assertIn("CRLB 1/5", _preflight_missing_items(row, self._config(quality_metrics=["crlb"])))
         self.assertNotIn("CRLB 1/5", _preflight_missing_items(row, self._config(quality_metrics=["snr"])))
+
+    def test_water_without_crlb_is_not_flagged(self):
+        # Six maps including water, five CRLB maps: water has no CRLB, so nothing is missing.
+        row = _row(mrsi_found=6, mrsi_expected=6, crlb_found=5, crlb_expected=5)
+        self.assertEqual(_preflight_missing_items(row, self._config()), [])
 
     def test_tissue_flagged_for_any_existing_backend_with_red_marker(self):
         # No longer depends on parcellation_mode -- flagged for any config

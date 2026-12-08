@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.2.22
+
+### Performance
+
+- `--nthreads` now limits ANTs registration and resampling. The limit was set
+  around each ANTs call, but ITK sizes its thread pool on its first use in the
+  process (an image read that came before the limit) and ignores later
+  changes, so every registration ran on all cores. `ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS`
+  is now set once at start-up with the other thread limits.
+
+### Inputs
+
+- `water` (also `H2O` / `HDO`) no longer needs a CRLB map: it is the reference
+  signal and quantification reports no CRLB for it. Validation and the
+  preflight CRLB count only consider metabolites that have one, and a missing
+  CRLB map now names the metabolite.
+
+### Command Builder GUI
+
+- A participant file's recordings can be picked individually ("Process only
+  these recordings"); the picked ones are passed with `--participant-label`
+  instead of the whole file.
+- Several Chimera schemes can be added to one run (`--chimera-scheme A,B`), and
+  several atlases picked in atlas mode (`--atlas a,b`).
+- Removed the "Parcellation and connectivity" card from the first page: it ran
+  the same pipeline as "Normalize metabolite maps". Parcellation and
+  connectivity are chosen under Processing.
+
 ## 2.2.21
 
 ### Documentation

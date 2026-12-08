@@ -167,6 +167,15 @@ def quality_defaults(name: str) -> dict[str, float]:
     return dict(defaults)
 
 
+# Water (HDO in deuterium imaging) is the reference signal, not a fitted metabolite:
+# quantification tools report no CRLB for it, so it never needs a CRLB map.
+NO_CRLB_SIGNALS = frozenset({"water", "h2o", "hdo"})
+
+
+def needs_crlb(metabolite: str) -> bool:
+    return metabolite.lower() not in NO_CRLB_SIGNALS
+
+
 def metabolite_aliases(name: str) -> dict[str, list[str]]:
     """Alias spellings used to locate a metabolite's input map, for a nucleus."""
     return dict(nucleus_entry(name)["metabolite_aliases"])

@@ -5,7 +5,6 @@ from __future__ import annotations
 import shutil
 import tempfile
 import os
-from contextlib import contextmanager
 from pathlib import Path
 
 import nibabel as nib
@@ -51,21 +50,6 @@ def _load_ants_image(image):
     raise ANTsError("Image must be a path, nibabel image, or ANTsImage.")
 
 
-@contextmanager
-def _itk_thread_env(threads: int | None):
-    if threads is None:
-        yield
-        return
-    previous = os.environ.get("ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS")
-    os.environ["ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS"] = str(max(1, int(threads)))
-    try:
-        yield
-    finally:
-        if previous is None:
-            os.environ.pop("ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS", None)
-        else:
-            os.environ["ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS"] = previous
-
 
 # Full antspyx type_of_transform preset names passed through verbatim; anything
 # else is treated as a short antsRegistrationSyN transform code (e.g. "s", "sr").
@@ -94,15 +78,16 @@ def register(
         moving_img = _load_ants_image(moving)
         fixed_mask_img = _load_ants_image(fixed_mask) if fixed_mask is not None else None
         moving_mask_img = _load_ants_image(moving_mask) if moving_mask is not None else None
-        with _itk_thread_env(threads):
-            tx = ants.registration(
-                fixed=fixed_img,
-                moving=moving_img,
-                fixed_mask=fixed_mask_img,
-                moving_mask=moving_mask_img,
-                type_of_transform=_resolve_type_of_transform(transform),
-                verbose=verbose,
-            )
+        # In-process ITK uses the process-wide thread limit set at start-up
+        # (cli/run.py); `threads` only applies to the CLI fallback below.
+        tx = ants.registration(
+            fixed=fixed_img,
+            moving=moving_img,
+            fixed_mask=fixed_mask_img,
+            moving_mask=moving_mask_img,
+            type_of_transform=_resolve_type_of_transform(transform),
+            verbose=verbose,
+        )
         return save_all_transforms(tx, out_prefix)
     except ANTsError:
         return register_cli(fixed, moving, out_prefix, transform=transform, fixed_mask=fixed_mask, verbose=verbose, threads=threads)
@@ -150,8 +135,7 @@ def apply_transforms(
             raise ANTsError(f"No transform files exist in list: {transforms}")
         fixed_img = _load_ants_image(fixed)
         moving_img = _load_ants_image(moving)
-        with _itk_thread_env(threads):
-            warped = ants.apply_transforms(fixed=fixed_img, moving=moving_img, transformlist=existing, interpolator=interpolation)
+        warped = ants.apply_transforms(fixed=fixed_img, moving=moving_img, transformlist=existing, interpolator=interpolation)
         if out_path is None:
             return warped
         out_path = Path(out_path)

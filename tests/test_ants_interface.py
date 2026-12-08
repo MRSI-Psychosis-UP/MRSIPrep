@@ -13,7 +13,6 @@ from mrsiprep.interfaces.ants import (
     _cli_interpolation,
     _cli_transform_code,
     _copy_required,
-    _itk_thread_env,
     _load_ants_image,
     _resolve_type_of_transform,
     apply_transforms,
@@ -55,30 +54,6 @@ class CliInterpolationTests(unittest.TestCase):
 
     def test_unknown_name_passes_through(self):
         self.assertEqual(_cli_interpolation("Linear"), "Linear")
-
-
-class ItkThreadEnvTests(unittest.TestCase):
-    def test_none_is_a_no_op(self):
-        before = dict(os.environ)
-        with _itk_thread_env(None):
-            self.assertEqual(dict(os.environ), before)
-        self.assertEqual(dict(os.environ), before)
-
-    def test_sets_and_restores_previous_value(self):
-        with patch.dict(os.environ, {"ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS": "2"}):
-            with _itk_thread_env(8):
-                self.assertEqual(os.environ["ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS"], "8")
-            self.assertEqual(os.environ["ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS"], "2")
-
-    def test_sets_and_clears_when_previously_unset(self):
-        os.environ.pop("ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS", None)
-        with _itk_thread_env(4):
-            self.assertEqual(os.environ["ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS"], "4")
-        self.assertNotIn("ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS", os.environ)
-
-    def test_clamps_to_at_least_one(self):
-        with _itk_thread_env(0):
-            self.assertEqual(os.environ["ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS"], "1")
 
 
 class RequireCliTests(unittest.TestCase):

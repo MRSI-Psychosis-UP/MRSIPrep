@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from rich import box
 from rich.table import Table
 
+from mrsiprep.config.nuclei import needs_crlb
 from mrsiprep.interfaces.freesurfer import freesurfer_subject_id, subject_dir_valid
 from mrsiprep.io.bids import BIDSLayout
 from mrsiprep.io.loaders import load_mrsi_inputs
@@ -146,7 +147,9 @@ def _gather_input_availability(config, subject: str, session: str | None) -> dic
         "t1": t1_status,
         "mrsi_found": len(inputs.metabolite_maps),
         "mrsi_expected": len(config.metabolites),
-        "crlb_found": len(inputs.crlb_maps),
+        # Water is the reference signal and has no CRLB, so it is not counted.
+        "crlb_expected": sum(needs_crlb(met) for met in config.metabolites),
+        "crlb_found": sum(needs_crlb(met) and met in inputs.crlb_maps for met in config.metabolites),
         "snr": bool(inputs.snr_map),
         "fwhm": bool(inputs.linewidth_map),
         "brainmask": bool(inputs.brainmask),
@@ -191,13 +194,13 @@ def _build_preflight_table(config, transform_columns, show_integrity: bool, show
 
 def _preflight_row_cells(row: dict, transform_columns, show_integrity: bool, show_freesurfer: bool) -> list[str]:
     mrsi_color = "green" if row["mrsi_found"] == row["mrsi_expected"] else "red"
-    crlb_color = "green" if row["crlb_found"] == row["mrsi_expected"] else "red"
+    crlb_color = "green" if row["crlb_found"] == row["crlb_expected"] else "red"
 
     cells = [
         row["recording_id"],
         _PREFLIGHT_CHECK_MARK if row["t1"] else _PREFLIGHT_CROSS_MARK,
         f"[{mrsi_color}]{row['mrsi_found']}/{row['mrsi_expected']}[/{mrsi_color}]",
-        f"[{crlb_color}]{row['crlb_found']}/{row['mrsi_expected']}[/{crlb_color}]",
+        f"[{crlb_color}]{row['crlb_found']}/{row['crlb_expected']}[/{crlb_color}]",
         _PREFLIGHT_CHECK_MARK if row["snr"] else _PREFLIGHT_CROSS_MARK,
         _PREFLIGHT_CHECK_MARK if row["fwhm"] else _PREFLIGHT_CROSS_MARK,
         _PREFLIGHT_CHECK_MARK if row["brainmask"] else _PREFLIGHT_PROC_MARK,
@@ -226,8 +229,8 @@ def _preflight_missing_items(row: dict, config) -> list[str]:
         missing_items.append("T1w")
     if row["mrsi_found"] != row["mrsi_expected"]:
         missing_items.append(f"MRSI {row['mrsi_found']}/{row['mrsi_expected']}")
-    if "crlb" in config.quality_metrics and row["crlb_found"] != row["mrsi_expected"]:
-        missing_items.append(f"CRLB {row['crlb_found']}/{row['mrsi_expected']}")
+    if "crlb" in config.quality_metrics and row["crlb_found"] != row["crlb_expected"]:
+        missing_items.append(f"CRLB {row['crlb_found']}/{row['crlb_expected']}")
     if "snr" in config.quality_metrics and not row["snr"]:
         missing_items.append("SNR")
     if "linewidth" in config.quality_metrics and not row["fwhm"]:
