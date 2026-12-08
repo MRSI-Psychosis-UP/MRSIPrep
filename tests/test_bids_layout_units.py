@@ -181,6 +181,71 @@ class T1Tests(BidsLayoutFixture):
         self.assertEqual(layout.t1("01", "01", pattern="desc-brain_T1w"), raw)
 
 
+class T1SelectorTests(BidsLayoutFixture):
+    """--t1 as comma-separated patterns, a file path or a per-recording table."""
+
+    def setUp(self):
+        super().setUp()
+        anat = "sub-01/ses-V1/anat/sub-01_ses-V1"
+        self.mprage = self._touch(f"{anat}_acq-mprage_T1w.nii.gz")
+        self.memprage = self._touch(f"{anat}_acq-memprage_T1w.nii.gz")
+        self.unit1 = self._touch(f"{anat}_acq-mp2rage_UNIT1.nii.gz")
+
+    def _table(self, text: str, suffix: str = ".tsv") -> str:
+        path = self.bids_dir / f"t1{suffix}"
+        path.write_text(text)
+        return str(path)
+
+    def test_comma_patterns_are_tried_in_order(self):
+        layout = BIDSLayout(self.bids_dir, t1_selector="acq-nothing_T1w, acq-mp2rage_UNIT1, acq-mprage_T1w")
+        self.assertEqual(layout.t1("01", "V1"), self.unit1)
+        self.assertEqual(layout.raw_t1("01", "V1"), self.unit1)
+
+    def test_raw_t1_follows_the_pattern_over_its_own_scoring(self):
+        # Scoring alone picks acq-memprage (alphabetically first of the two).
+        self.assertEqual(BIDSLayout(self.bids_dir).raw_t1("01", "V1"), self.memprage)
+        layout = BIDSLayout(self.bids_dir, t1_selector="acq-mprage_T1w")
+        self.assertEqual(layout.raw_t1("01", "V1"), self.mprage)
+        self.assertEqual(layout.t1("01", "V1"), self.mprage)
+
+    def test_bids_filter_still_applies_to_pattern_matches(self):
+        layout = BIDSLayout(self.bids_dir, filters={"t1w": {"acq": "memprage"}}, t1_selector="_T1w")
+        self.assertEqual(layout.raw_t1("01", "V1"), self.memprage)
+
+    def test_file_path_relative_to_the_dataset(self):
+        layout = BIDSLayout(self.bids_dir, t1_selector="sub-01/ses-V1/anat/sub-01_ses-V1_acq-mprage_T1w.nii.gz")
+        self.assertEqual(layout.raw_t1("01", "V1"), self.mprage.resolve())
+        self.assertEqual(layout.missing_t1_files("01", "V1"), [])
+
+    def test_table_rows_per_session_and_per_subject(self):
+        self._touch("sub-01/ses-V2/anat/sub-01_ses-V2_acq-mprage_T1w.nii.gz")
+        other = self._touch("sub-02/ses-V1/anat/sub-02_ses-V1_acq-bravo_T1w.nii.gz")
+        table = self._table(
+            "participant_id\tsession\tt1\n"
+            f"sub-01\tV1\t{self.unit1}\n"
+            "02\t\tacq-nothing,acq-bravo\n"
+        )
+        layout = BIDSLayout(self.bids_dir, t1_selector=table)
+        self.assertEqual(layout.t1("01", "V1"), self.unit1.resolve())
+        self.assertEqual(layout.t1("02", "V1"), other)
+        # No row for sub-01 ses-V2: the usual choice applies.
+        self.assertEqual(layout.t1_candidates("01", "V2", table), [])
+        self.assertEqual(layout.t1("01", "V2").name, "sub-01_ses-V2_acq-mprage_T1w.nii.gz")
+
+    def test_csv_table(self):
+        table = self._table('subject,ses,t1w\n01,V1,"acq-nothing,acq-mprage_T1w"\n', suffix=".csv")
+        self.assertEqual(BIDSLayout(self.bids_dir, t1_selector=table).raw_t1("01", "V1"), self.mprage)
+
+    def test_missing_file_in_table_is_reported(self):
+        table = self._table(f"sub\tses\tt1\n01\tV1\t{self.bids_dir}/gone_T1w.nii.gz\n")
+        layout = BIDSLayout(self.bids_dir, t1_selector=table)
+        self.assertEqual(layout.missing_t1_files("01", "V1"), [f"{self.bids_dir}/gone_T1w.nii.gz"])
+
+    def test_patterns_that_match_nothing_are_not_reported_missing(self):
+        layout = BIDSLayout(self.bids_dir, t1_selector="acq-nothing_T1w")
+        self.assertEqual(layout.missing_t1_files("01", "V1"), [])
+
+
 class BrainMaskTests(BidsLayoutFixture):
     def test_returns_none_when_root_missing(self):
         layout = BIDSLayout(self.bids_dir)

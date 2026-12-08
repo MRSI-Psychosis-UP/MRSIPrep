@@ -5,10 +5,16 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from mrsiprep.config.defaults import METABOLITE_ALIASES
-from mrsiprep.utils.misc import normalize_session, normalize_subject, parse_bids_entities
+from mrsiprep.utils.misc import TABLE_SUFFIXES, normalize_session, normalize_subject, parse_bids_entities, read_t1_table
+
+
+@lru_cache(maxsize=8)
+def _cached_t1_table(path: str, mtime: float) -> dict:
+    return read_t1_table(path)
 
 # Long-form PyBIDS-style entity names accepted in --bids-filter-file,
 # mapped to the short-form keys parse_bids_entities() actually returns.
@@ -94,8 +100,12 @@ class BIDSLayout:
         filters: dict | None = None,
         metabolite_aliases: dict | None = None,
         mrsi_input_dir: str | Path | None = None,
+        t1_selector: str | None = None,
     ):
         self.bids_dir = Path(bids_dir).resolve()
+        # --t1: a filename pattern, comma-separated patterns tried in order, a
+        # file path, or a TSV/CSV table of one of those per subject/session.
+        self.t1_selector = t1_selector
         self.derivatives = self.bids_dir / "derivatives"
         # Root that raw MRSI derivatives (derivatives/mrsi-<space>/...) are
         # read from. Defaults to bids_dir, same as the anatomical (T1w) data;
@@ -121,6 +131,7 @@ class BIDSLayout:
             filters=config.bids_filters,
             metabolite_aliases=config.nucleus_metabolite_aliases(),
             mrsi_input_dir=getattr(config, "mrsi_input_dir", None),
+            t1_selector=getattr(config, "t1_pattern", None),
         )
 
     def discover_recordings(self) -> list[Recording]:
@@ -176,11 +187,69 @@ class BIDSLayout:
                 out.append(Recording(subject, session))
         return out
 
+    def t1_candidates(self, subject: str, session: str | None, selector: str | None) -> list[str]:
+        """``--t1`` for one recording: file paths or filename patterns, in priority order.
+
+        A ``.tsv``/``.csv`` selector is a table: the recording's row (or the
+        subject's session-less row) supplies the value, itself a path or
+        comma-separated patterns.
+        """
+        if not selector:
+            return []
+        table_path = Path(selector)
+        if table_path.suffix.lower() in TABLE_SUFFIXES and table_path.is_file():
+            table = _cached_t1_table(str(table_path.resolve()), table_path.stat().st_mtime)
+            sub = normalize_subject(subject)
+            selector = table.get((sub, normalize_session(session))) or table.get((sub, None))
+            if not selector:
+                return []
+        return [part.strip() for part in selector.split(",") if part.strip()]
+
+    def missing_t1_files(self, subject: str, session: str | None) -> list[str]:
+        """File paths named by ``--t1`` for this recording that do not exist (patterns are not checked)."""
+        return [
+            candidate
+            for candidate in self.t1_candidates(subject, session, self.t1_selector)
+            if _looks_like_path(candidate)
+            and not Path(candidate).is_file()
+            and not (self.bids_dir / candidate).is_file()
+        ]
+
+    def _resolve_t1(self, candidate: str, roots: list[Path], accept=None) -> Path | None:
+        """A path (absolute, or relative to the dataset) or the first file in `roots` whose name contains it.
+
+        `accept` screens the pattern matches; an explicit file path is taken as given.
+        """
+        for path in (Path(candidate), self.bids_dir / candidate):
+            if path.is_file():
+                return path.resolve()
+        for root in roots:
+            if root.exists():
+                matches = sorted(
+                    path for path in root.glob("*.nii*") if candidate in path.name and (accept is None or accept(path))
+                )
+                if matches:
+                    return matches[0]
+        return None
+
     def raw_t1(self, subject: str, session: str | None, reference_name: str | None = None) -> Path | None:
         anat_dir = self._raw_anat_dir(subject, session)
+        t1w_filter = self.filters.get("t1w")
+
+        def raw_and_filtered(path: Path) -> bool:
+            return "_desc-" not in path.name and (
+                not t1w_filter or _matches_filter(parse_bids_entities(path), t1w_filter)
+            )
+
+        # The --t1 choice wins, so every step uses the same acquisition when a
+        # recording has several T1w files.
+        if not reference_name:
+            for candidate in self.t1_candidates(subject, session, self.t1_selector):
+                chosen = self._resolve_t1(candidate, [anat_dir], accept=raw_and_filtered)
+                if chosen is not None and "_desc-" not in chosen.name:
+                    return chosen
         if not anat_dir.exists():
             return None
-        t1w_filter = self.filters.get("t1w")
         candidates = []
         for path in sorted(anat_dir.glob("*T1w.nii*")):
             if "_desc-" in path.name:
@@ -201,19 +270,20 @@ class BIDSLayout:
         candidates.sort(key=lambda item: (-item[0], item[1].name))
         return candidates[0][1]
 
-    def t1(self, subject: str, session: str | None, pattern: str = "desc-brain_T1w") -> Path | None:
-        if pattern and Path(pattern).exists():
-            return Path(pattern).resolve()
+    def t1(self, subject: str, session: str | None, pattern: str | None = None) -> Path | None:
+        """The recording's T1w: the first ``--t1`` candidate that resolves, else :meth:`raw_t1`.
+
+        Patterns are looked up in the skull-strip derivatives first, then the raw ``anat`` folder.
+        """
         roots = [
             self.derivatives / "skullstrip" / f"sub-{normalize_subject(subject)}" / self._ses_dir(session),
             self._raw_anat_dir(subject, session),
         ]
-        for root in roots:
-            if not root.exists():
-                continue
-            matches = sorted(path for path in root.glob("*.nii*") if pattern in path.name)
-            if matches:
-                return matches[0]
+        selector = pattern or self.t1_selector or "desc-brain_T1w"
+        for candidate in self.t1_candidates(subject, session, selector):
+            chosen = self._resolve_t1(candidate, roots)
+            if chosen is not None:
+                return chosen
         return self.raw_t1(subject, session)
 
     def brain_mask(self, subject: str, session: str | None) -> Path | None:
@@ -362,6 +432,11 @@ class BIDSLayout:
         res_part = r"_res-[^_]+" if res is not None else r"(?:_res-[^_]+)?"
         option_part = rf"_{re.escape(option)}" if option else r"(?:_[^_]+)?"
         return re.compile(rf"^{prefix}_space-{re.escape(space)}{res_part}{met_part}_desc-{re.escape(desc)}{option_part}_mrsi\.nii(\.gz)?$")
+
+
+def _looks_like_path(candidate: str) -> bool:
+    """A ``--t1`` value naming a file rather than a filename pattern."""
+    return "/" in candidate or candidate.lower().endswith((".nii", ".nii.gz"))
 
 
 def _matches_filter(entities: dict, filter_dict: dict) -> bool:

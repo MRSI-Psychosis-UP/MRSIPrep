@@ -136,6 +136,7 @@ class MRSIPrepConfig:
         if self.bids_filter_file is not None:
             self.bids_filter_file = Path(self.bids_filter_file).resolve()
         self.bids_filters = load_bids_filters(self.bids_filter_file)
+        self._resolve_t1_table()
         explicit_metadata = self.mrsinmrs_file is not None
         self.mrsinmrs_file = (
             Path(self.mrsinmrs_file).resolve() if explicit_metadata
@@ -156,6 +157,19 @@ class MRSIPrepConfig:
         self.work_dir = Path(self.work_dir).resolve() if self.work_dir is not None else self.output_dir / "work"
         if self.fs_subjects_dir is not None:
             self.fs_subjects_dir = Path(self.fs_subjects_dir).resolve()
+
+    def _resolve_t1_table(self) -> None:
+        """A ``--t1`` TSV/CSV table: make its path absolute and read it now, so a bad table fails at startup."""
+        from mrsiprep.utils.misc import TABLE_SUFFIXES, read_t1_table
+
+        selector = str(self.t1_pattern or "")
+        if Path(selector).suffix.lower() not in TABLE_SUFFIXES:
+            return
+        table = Path(selector).expanduser()
+        if not table.is_file():
+            raise ValueError(f"--t1 table not found: {selector}")
+        read_t1_table(table)
+        self.t1_pattern = str(table.resolve())
 
     def require_mrsinmrs(self) -> None:
         """Require acquisition metadata before input validation or processing."""

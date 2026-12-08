@@ -70,10 +70,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--t1",
         dest="t1_pattern",
         default="acq-mprage_T1w",
-        help="BIDS entity/suffix pattern used to locate the skull-stripped T1w derivative for each "
-        "recording (e.g. 'acq-mprage_T1w', or 'desc-brain_T1w' to select a skull-stripped derivative "
-        "instead -- see --bids-filter-file for finer-grained disambiguation). Also determines what "
-        "the anatprep and registration steps operate on.",
+        help="Which T1w image to use for each recording. One of: a filename pattern (e.g. 'acq-mprage_T1w', "
+        "or 'desc-brain_T1w' for a skull-stripped derivative); several patterns separated by commas, tried "
+        "in order (e.g. 'acq-memprage_T1w,acq-mprage_T1w,acq-mp2rage_UNIT1'); a T1w file path; or a "
+        "TSV/CSV table with a subject column, an optional session column and a 't1' column holding a path "
+        "(absolute, or relative to the BIDS root) or patterns for that recording. A table row without a "
+        "session applies to every session of that subject. Recordings with no match fall back to the "
+        "usual T1w choice (see --bids-filter-file). Also determines what the anatprep and registration "
+        "steps operate on.",
     )
     selection.add_argument(
         "--metabolites",

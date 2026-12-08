@@ -18,6 +18,28 @@ def _config(**overrides):
     return MRSIPrepConfig(**kwargs)
 
 
+class T1TableTests(unittest.TestCase):
+    def test_table_path_is_made_absolute(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            table = Path(tmpdir) / "t1.tsv"
+            table.write_text("participant_id\tsession\tt1\nsub-01\tV1\tacq-mprage_T1w\n")
+            self.assertEqual(_config(t1_pattern=str(table)).t1_pattern, str(table.resolve()))
+
+    def test_missing_table_fails_at_startup(self):
+        with self.assertRaisesRegex(ValueError, "--t1 table not found"):
+            _config(t1_pattern="/nonexistent/t1.tsv")
+
+    def test_table_without_a_t1_column_fails_at_startup(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            table = Path(tmpdir) / "t1.csv"
+            table.write_text("subject,session,anat\n01,V1,x\n")
+            with self.assertRaisesRegex(ValueError, "T1w column"):
+                _config(t1_pattern=str(table))
+
+    def test_patterns_are_left_alone(self):
+        self.assertEqual(_config(t1_pattern="acq-memprage_T1w,acq-mprage_T1w").t1_pattern, "acq-memprage_T1w,acq-mprage_T1w")
+
+
 class RequiredFieldTests(unittest.TestCase):
     def test_missing_metabolites_raises(self):
         with self.assertRaisesRegex(ValueError, "--metabolites"):

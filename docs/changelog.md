@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.2.24
+
+### Inputs
+
+- `--t1` accepts several filename patterns separated by commas, tried in
+  order (e.g. `acq-memprage_T1w,acq-mprage_T1w,acq-mp2rage_UNIT1`), or a
+  TSV/CSV table that names a T1w file or patterns per subject/session (a
+  row without a session covers every session of that subject). Recordings
+  that nothing matches fall back to the usual choice. See
+  [Choosing the T1w](inputs.md#choosing-the-t1w).
+- The raw T1w lookup now follows `--t1` too. It feeds anatomical
+  preparation, tissue segmentation, registration and the native Chimera
+  parcellation, and used to ignore `--t1`. With several T1w files in
+  `anat/`, a recording could mix two of them, e.g. `acq-memprage` in one
+  step and the `acq-mprage_T1w` chosen by `--t1` in another. A
+  `--bids-filter-file` `t1w` filter still applies.
+- A T1w file path given in `--t1` (or in its table) that does not exist now
+  stops that recording with an error instead of silently using another T1w.
+  A missing or malformed table stops the run at startup.
+
+### Docker wrapper (`mrsiprep-docker` 1.3.0)
+
+- `--t1` given a host file or table works in the container: files inside
+  `bids_dir` are passed as `/data/...` paths, other files are mounted
+  read-only, and a table is copied with its host paths rewritten.
+
 ## 2.2.23
 
 ### Anatomical preparation

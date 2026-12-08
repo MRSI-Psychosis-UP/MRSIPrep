@@ -12,6 +12,8 @@ this wrapper only adds a handful of Docker-specific conveniences:
 - mounts ``--fs-license-file`` and sets ``FS_LICENSE``,
 - passes the host timezone through (``-e TZ=...``) so container timestamps
   match the host clock,
+- makes a ``--t1`` file, or a ``--t1`` table and the host T1w paths it lists,
+  visible in the container,
 - offers to pull the image if it isn't present locally,
 - forwards HOST_UID/HOST_GID so output files land owned by the invoking user
   (see docker/entrypoint.sh in the main repository).
@@ -20,9 +22,12 @@ this wrapper only adds a handful of Docker-specific conveniences:
 from __future__ import annotations
 
 import argparse
+import csv
 import os
+import shutil
 import subprocess  # nosec B404 -- all calls below use list args with no shell=True
 import sys
+import tempfile
 from pathlib import Path
 
 from . import __version__
@@ -35,6 +40,65 @@ Would you like to download? [Y/n] """
 
 
 DEFAULT_MEMORY_FRACTION = 0.75
+
+T1_TABLE_SUFFIXES = (".tsv", ".csv")
+
+
+def _container_file(host_file: str, bids_dir: str, command: list[str]) -> str:
+    """Where an existing host file is seen in the container: under /data when it is
+    inside bids_dir, otherwise through its own read-only mount."""
+    host_path = Path(host_file).resolve()
+    if bids_dir:
+        try:
+            return str(Path("/data") / host_path.relative_to(Path(bids_dir).resolve()))
+        except ValueError:
+            pass
+    target = f"/t1w/{sum(':/t1w/' in arg for arg in command)}/{host_path.name}"
+    command.extend(["-v", f"{host_path}:{target}:ro"])
+    return target
+
+
+def _container_t1_value(value: str, bids_dir: str, command: list[str], is_file) -> str:
+    """Comma-separated --t1 parts with host file paths swapped for container paths."""
+    parts = [part.strip() for part in value.split(",")]
+    if not any(is_file(part) for part in parts):
+        return value
+    return ",".join(_container_file(part, bids_dir, command) if is_file(part) else part for part in parts)
+
+
+def translate_t1_selector(value: str, bids_dir: str, command: list[str]) -> tuple[str, str | None]:
+    """--t1 as the container must see it, adding the bind mounts it needs to `command`.
+
+    Patterns pass through. Host T1w paths are mapped under /data or mounted.
+    A TSV/CSV table is copied with its absolute host paths translated the same
+    way, and the copy is mounted. Returns the new value and a temporary folder
+    to delete after the run (None if nothing was written).
+    """
+    table = Path(value).expanduser()
+    if table.suffix.lower() in T1_TABLE_SUFFIXES and table.is_file():
+        delimiter = "\t" if table.suffix.lower() == ".tsv" else ","
+        with table.open(newline="") as handle:
+            rows = list(csv.reader(handle, delimiter=delimiter))
+        absolute_file = lambda part: Path(part).is_absolute() and Path(part).is_file()  # noqa: E731
+        rows = [[_container_t1_value(cell, bids_dir, command, absolute_file) for cell in row] for row in rows]
+        temp_dir = tempfile.mkdtemp(prefix="mrsiprep-t1-")
+        copy = Path(temp_dir) / f"t1{table.suffix.lower()}"
+        with copy.open("w", newline="") as handle:
+            csv.writer(handle, delimiter=delimiter).writerows(rows)
+        target = f"/tmp/t1{table.suffix.lower()}"  # nosec B108 -- path inside the container's mount namespace
+        command.extend(["-v", f"{copy}:{target}:ro"])
+        return target, temp_dir
+    return _container_t1_value(value, bids_dir, command, lambda part: Path(part).expanduser().is_file()), None
+
+
+def _t1_arg_index(args: list[str]) -> int | None:
+    """Index of the --t1 value in the pass-through arguments."""
+    for index, arg in enumerate(args):
+        if arg == "--t1" and index + 1 < len(args):
+            return index + 1
+        if arg.startswith("--t1="):
+            return index
+    return None
 
 
 def default_memory_limit() -> str | None:
@@ -241,6 +305,14 @@ def main() -> int:
         command.extend(["-v", f"{opts.mrsi_input_dir}:/mrsi-input:ro"])
         unknown_args.extend(["--mrsi-input-dir", "/mrsi-input"])
 
+    t1_temp_dir = None
+    t1_index = None if opts.help else _t1_arg_index(unknown_args)
+    if t1_index is not None:
+        arg = unknown_args[t1_index]
+        prefix = "--t1=" if arg.startswith("--t1=") else ""
+        value, t1_temp_dir = translate_t1_selector(arg[len(prefix):], opts.bids_dir, command)
+        unknown_args[t1_index] = prefix + value
+
     if opts.shell:
         command.append("--entrypoint=bash")
 
@@ -261,9 +333,13 @@ def main() -> int:
         command.extend(unknown_args)
 
     print("RUNNING: " + " ".join(command))
-    # nosemgrep: dangerous-subprocess-use-audit,avoid-execution-of-untrusted-input-in-subprocess-calls,python.exec.rule-subprocess-call-array
-    # nosec B603 -- command is a list[str] built from argparse opts, no shell=True
-    ret = subprocess.run(command)
+    try:
+        # nosemgrep: dangerous-subprocess-use-audit,avoid-execution-of-untrusted-input-in-subprocess-calls,python.exec.rule-subprocess-call-array
+        # nosec B603 -- command is a list[str] built from argparse opts, no shell=True
+        ret = subprocess.run(command)
+    finally:
+        if t1_temp_dir:
+            shutil.rmtree(t1_temp_dir, ignore_errors=True)
     if ret.returncode:
         print(f"MRSIPrep: please report errors to {__bugreports__}")
     return ret.returncode

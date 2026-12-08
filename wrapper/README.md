@@ -64,7 +64,14 @@ All ordinary `mrsiprep` arguments (`--participant-label`,
 passed straight through to the container unchanged. The wrapper only
 special-cases the few options that need a bind mount or an environment
 variable: `--fs-license-file`, `--fs-subjects-dir`, `--work-dir`,
-`--participants`, and `--mrsinmrs-file`.
+`--participants`, `--mrsinmrs-file`, `--mrsi-input-dir`, and `--t1` when it
+names a file.
+
+`--t1` may name a T1w file or a TSV/CSV table of T1w paths/patterns per
+subject/session. Give host paths: a file inside `bids_dir` is passed as its
+`/data/...` path, any other file is mounted read-only, and a table is copied
+with its absolute host paths rewritten the same way (the copy is deleted
+when the container exits). Filename patterns pass through unchanged.
 
 Acquisition metadata is required. By default, place `mrsinmrs.json` at
 `<bids_dir>/derivatives/mrsi-orig/`. For a custom file, pass

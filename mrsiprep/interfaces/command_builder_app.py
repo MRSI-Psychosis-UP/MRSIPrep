@@ -202,7 +202,9 @@ WIZARD_FIELD_LABELS: dict[str, tuple[str, str]] = {
     "output_dir": ("Output folder", "Where MRSIPrep derivatives and reports will be written."),
     "t1_pattern": (
         "T1w image pattern",
-        "BIDS entity/suffix pattern used to locate the skull-stripped T1w image for each recording.",
+        "Filename pattern used to pick the T1w image for each recording. Give several patterns separated "
+        "by commas to try them in order, or the path to a TSV/CSV table (subject, optional session, t1) "
+        "that names a T1w file or pattern per recording.",
     ),
     "mrsinmrs_file": ("Acquisition metadata file", "The mrsinmrs.json file describing your MRSI acquisition."),
     "mrsi_input_dir": ("Raw MRSI data folder", "Root folder containing the raw MRSI derivatives."),

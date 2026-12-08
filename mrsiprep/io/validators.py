@@ -23,6 +23,11 @@ def _check_file_integrity(subject: str, session: str | None, label: str, path: P
 
 
 def _validate_t1_reference(config, layout, subject: str, session: str | None) -> Path:
+    missing = layout.missing_t1_files(subject, session)
+    if missing:
+        raise ValidationError(
+            f"T1w file given with --t1 for sub-{subject} ses-{session} does not exist: {', '.join(missing)}"
+        )
     t1 = layout.t1(subject, session, config.t1_pattern)
     if not t1 or not t1.exists():
         raise ValidationError(f"Missing T1w reference for sub-{subject} ses-{session}: pattern {config.t1_pattern}")

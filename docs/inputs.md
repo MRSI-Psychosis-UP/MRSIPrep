@@ -71,6 +71,37 @@ Preserve the upstream signal/concentration units. CRLB must be a
 units must match the [quantification convention](mrsinmrs.md#quantification-tool-conventions)
 declared in the metadata.
 
+### Choosing the T1w
+
+When a recording's `anat/` folder holds more than one T1w, `--t1` picks the
+one to use. The default, `acq-mprage_T1w`, takes the first file whose name
+contains that text. `--t1` also accepts:
+
+- **Several patterns separated by commas**, tried in order. For example,
+  `--t1 "acq-memprage_T1w,acq-mprage_T1w,acq-mp2rage_UNIT1"` prefers the
+  MEMPRAGE, then the MPRAGE, then the MP2RAGE UNIT1.
+- **A table**: a TSV or CSV file with a subject column, an optional session
+  column and a `t1` column. Each `t1` cell holds a file path (absolute, or
+  relative to `bids_dir`) or comma-separated patterns. A row with an empty
+  session applies to every session of that subject.
+
+  ```text
+  participant_id  session  t1
+  sub-01          V1       /data2/scans/sub01_v1_mprage.nii.gz
+  sub-01          V2       acq-memprage_T1w
+  sub-02                   acq-mp2rage_UNIT1,acq-mprage_T1w
+  ```
+
+  `participant_id`/`subject`/`sub` and `session`/`ses` are accepted as
+  column names, and labels may be given with or without the `sub-`/`ses-`
+  prefix. With `mrsiprep-docker`, give host paths: the wrapper mounts the
+  table and every file it lists.
+
+A recording that no pattern matches, or that has no row in the table, falls
+back to the usual choice (MPRAGE/MEMPRAGE/MP2RAGE first, then `run-01`; a
+`--bids-filter-file` `t1w` filter still applies). A file path that does not
+exist stops that recording with an error.
+
 ### Required quality maps versus inclusion thresholds
 
 By default, `--quality-metrics snr linewidth crlb` requires all three

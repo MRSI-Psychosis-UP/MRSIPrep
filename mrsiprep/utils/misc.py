@@ -64,6 +64,42 @@ def parse_bids_entities(filename: str | Path) -> dict[str, str | None]:
     return entities
 
 
+_SUBJECT_COLUMNS = {"participant_id", "subject", "subject_id", "sub", "id"}
+_SESSION_COLUMNS = {"session", "session_id", "ses"}
+_T1_COLUMNS = {"t1", "t1w", "t1_path", "t1_pattern"}
+
+TABLE_SUFFIXES = (".tsv", ".csv")
+
+
+def read_t1_table(path: str | Path) -> dict[tuple[str, str | None], str]:
+    """A ``--t1`` table: ``{(subject, session or None): path-or-patterns}``.
+
+    Columns: a subject column, an optional session column (a row without a
+    session applies to every session of that subject) and a ``t1`` column
+    holding a file path or comma-separated filename patterns.
+    """
+    path = Path(path)
+    delimiter = "\t" if path.suffix.lower() == ".tsv" else ","
+    table: dict[tuple[str, str | None], str] = {}
+    with path.open(newline="") as handle:
+        reader = csv.DictReader(handle, delimiter=delimiter)
+        headers = reader.fieldnames or []
+        sub_col = next((h for h in headers if h.lower() in _SUBJECT_COLUMNS), None)
+        ses_col = next((h for h in headers if h.lower() in _SESSION_COLUMNS), None)
+        t1_col = next((h for h in headers if h.lower() in _T1_COLUMNS), None)
+        if sub_col is None or t1_col is None:
+            raise ValueError(
+                f"--t1 table {path} needs a subject column ({', '.join(sorted(_SUBJECT_COLUMNS))}) and a T1w "
+                f"column ({', '.join(sorted(_T1_COLUMNS))}); found {', '.join(headers) or 'no header'}."
+            )
+        for row in reader:
+            sub, t1 = str(row.get(sub_col) or "").strip(), str(row.get(t1_col) or "").strip()
+            if sub and t1:
+                ses = normalize_session(row.get(ses_col)) if ses_col else None
+                table[(normalize_subject(sub), ses)] = t1
+    return table
+
+
 def read_participant_pairs(path: str | Path) -> list[tuple[str, str | None]]:
     path = Path(path)
     delimiter = "\t" if path.suffix.lower() == ".tsv" else ","
@@ -71,8 +107,8 @@ def read_participant_pairs(path: str | Path) -> list[tuple[str, str | None]]:
     with path.open(newline="") as handle:
         reader = csv.DictReader(handle, delimiter=delimiter)
         headers = reader.fieldnames or []
-        sub_col = next((h for h in headers if h.lower() in {"participant_id", "subject", "subject_id", "sub", "id"}), None)
-        ses_col = next((h for h in headers if h.lower() in {"session", "session_id", "ses"}), None)
+        sub_col = next((h for h in headers if h.lower() in _SUBJECT_COLUMNS), None)
+        ses_col = next((h for h in headers if h.lower() in _SESSION_COLUMNS), None)
         if sub_col is None:
             raise ValueError("Participants file must contain a subject column.")
         for row in reader:
