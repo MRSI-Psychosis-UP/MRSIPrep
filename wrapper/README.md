@@ -67,6 +67,11 @@ variable: `--fs-license-file`, `--fs-subjects-dir`, `--work-dir`,
 `--participants`, `--mrsinmrs-file`, `--mrsi-input-dir`, and `--t1` when it
 names a file.
 
+`--mrsi-input-dir` accepts a host project root containing
+`derivatives/mrsi-<space>/`, the `derivatives` folder, or a
+`derivatives/mrsi-<space>` data folder directly. The wrapper preserves that
+layout inside the container and mounts only the selected folder read-only.
+
 `--t1` may name a T1w file or a TSV/CSV table of T1w paths/patterns per
 subject/session. Give host paths: a file inside `bids_dir` is passed as its
 `/data/...` path, any other file is mounted read-only, and a table is copied

@@ -304,6 +304,14 @@ class NormalizeMrsiInputDirTests(unittest.TestCase):
     def test_root_path_passes_through_unchanged(self):
         self.assertEqual(_normalize_mrsi_input_dir("/data/project"), Path("/data/project"))
 
+    def test_docker_mount_and_project_names_are_not_stripped(self):
+        for path in ("/mrsi-input", "/data/mrsi-study", "/data/sub-study", "/data/ses-study", "/data/mrsi"):
+            with self.subTest(path=path):
+                self.assertEqual(_normalize_mrsi_input_dir(path), Path(path))
+
+    def test_derivatives_folder_resolves_to_project_root(self):
+        self.assertEqual(_normalize_mrsi_input_dir("/data/project/derivatives"), Path("/data/project"))
+
     def test_strips_trailing_derivatives_mrsi_space(self):
         self.assertEqual(_normalize_mrsi_input_dir("/data/project/derivatives/mrsi-orig"), Path("/data/project"))
 
@@ -312,6 +320,12 @@ class NormalizeMrsiInputDirTests(unittest.TestCase):
 
     def test_different_space_name_is_also_stripped(self):
         self.assertEqual(_normalize_mrsi_input_dir("/data/project/derivatives/mrsi-mni"), Path("/data/project"))
+
+    def test_subject_session_folder_resolves_to_project_root(self):
+        self.assertEqual(
+            _normalize_mrsi_input_dir("/data/mrsi-study/derivatives/mrsi-orig/sub-01/ses-01"),
+            Path("/data/mrsi-study"),
+        )
 
 
 class MrsiInputDirTests(BidsLayoutFixture):
@@ -339,6 +353,15 @@ class MrsiInputDirTests(BidsLayoutFixture):
 
         layout = BIDSLayout(self.bids_dir, mrsi_input_dir=other_dir)
         self.assertEqual(layout.raw_t1("01", "01"), wanted)
+
+    def test_mrsi_map_reads_from_project_named_mrsi_input(self):
+        other_dir = self.bids_dir / "mrsi-input"
+        wanted = self._touch(
+            "mrsi-input/derivatives/mrsi-orig/sub-01/ses-01/"
+            "sub-01_ses-01_space-orig_met-CrPCr_desc-signal_mrsi.nii.gz"
+        )
+        layout = BIDSLayout(self.bids_dir, mrsi_input_dir=other_dir)
+        self.assertEqual(layout.mrsi_map("01", "01", desc="signal", met="CrPCr"), wanted)
 
     def test_accepts_the_mrsi_orig_data_folder_directly_without_doubling_it(self):
         # Pointing --mrsi-input-dir at the folder the files actually live in

@@ -1,11 +1,11 @@
 """Ventricle visibility section (MRSI QC tab, after the QC summary
 table).
 
-Rendering only: detection and Dice scoring live in
-:mod:`mrsiprep.qc.ventricles`. This module picks one display slice shared by
-all metabolites, draws the detected outlines on it, and, when the subject's own
-ventricles were available, adds a bar chart of each metabolite's Dice and
-writes the scores to a ``desc-ventricleqc`` TSV.
+Rendering only: detection and scoring live in :mod:`mrsiprep.qc.ventricles`.
+This module picks one display slice shared by all metabolites, draws the
+detected outlines on it, and, when the subject's own ventricles were
+available, adds a bar chart of each metabolite's excess Dice and writes the
+scores to a ``desc-ventricleqc`` TSV.
 """
 
 from __future__ import annotations
@@ -15,13 +15,13 @@ from pathlib import Path
 import numpy as np
 
 from mrsiprep.io.naming import coverage_report_dir, mrsi_derivative, qc_report_derivative
-from mrsiprep.qc.ventricles import DICE_GOOD as VENTRICLE_DICE_GOOD
-from mrsiprep.qc.ventricles import run_ventricle_qc, write_ventricle_qc_tsv
+from mrsiprep.qc.ventricles import DICE_EXCESS_GOOD as VENTRICLE_DICE_GOOD
+from mrsiprep.qc.ventricles import load_canonical, run_ventricle_qc, write_ventricle_qc_tsv
 
-# Top of the bar colour scale (full green). At ~5 mm the lateral ventricles are
-# only a few voxels thick, so even a clean map rarely exceeds Dice ~0.3-0.4;
-# ending the scale at 1.0 would leave every good scan pale yellow.
-VENTRICLE_DICE_FULL_GREEN = 0.5
+# Ends of the bar colour scale. The excess Dice of a clean ~5 mm map is
+# rarely above ~0.2, and a map with no ventricle contrast sits near 0 or below.
+VENTRICLE_DICE_FULL_GREEN = 0.2
+VENTRICLE_DICE_FULL_RED = -0.1
 MAX_MONTAGE_COLUMNS = 5
 
 
@@ -48,8 +48,8 @@ def _prior_slice_bias(prior_roi: np.ndarray) -> np.ndarray:
     else:
         center = float((counts * z).sum() / total)
         spread = float(np.sqrt((counts * (z - center) ** 2).sum() / total))
-        # Floor the width generously. The placement is a coarse bounding-box
-        # affine, so it can sit a couple of slices off; a narrow prior would
+        # Floor the width generously. The prior (or the registered reference)
+        # can sit a couple of slices off the map's own ventricles; a narrow one would
         # otherwise turn this into a hard gate that pins the montage to a
         # mis-placed centre. At sigma=2 a slice 2 away is only mildly
         # penalised (x0.61) while one 5 away is strongly suppressed (x0.04),
@@ -98,7 +98,9 @@ def _consensus_slice(counts: list[np.ndarray], biases: list[np.ndarray], min_vox
     return best
 
 
-def _render_ventricle_montage(panels: list[tuple[str, np.ndarray, np.ndarray, np.ndarray]], z: int, out_path: Path) -> Path:
+def _render_ventricle_montage(
+    panels: list[tuple[str, np.ndarray, np.ndarray, np.ndarray]], z: int, out_path: Path, reference: np.ndarray | None = None
+) -> Path:
     """One combined figure, one subplot per metabolite, at most
     ``MAX_MONTAGE_COLUMNS`` per row -- e.g. 9 metabolites lays out as 5
     columns x 2 rows -- rather than a separate standalone image per
@@ -127,6 +129,8 @@ def _render_ventricle_montage(panels: list[tuple[str, np.ndarray, np.ndarray, np
         vmax = float(np.percentile(finite, 99)) if finite.size else float(np.nanmax(signal))
         ax.imshow(np.rot90(signal[:, :, z]), cmap="viridis", vmin=0, vmax=max(vmax, 1e-6))
         ax.contour(np.rot90(prior_roi[:, :, z]), levels=[0.5], colors="white", linewidths=1.0, linestyles="dashed")
+        if reference is not None and reference[:, :, z].any():
+            ax.contour(np.rot90(reference[:, :, z]), levels=[0.5], colors="#4fc3f7", linewidths=1.2)
         ax.contour(np.rot90(detected[:, :, z]), levels=[0.5], colors="red", linewidths=1.6)
         ax.set_title(met, fontsize=9)
         ax.axis("off")
@@ -140,13 +144,15 @@ def _render_ventricle_montage(panels: list[tuple[str, np.ndarray, np.ndarray, np
     return out_path
 
 
-def _render_dice_bars(dice: dict[str, float], out_path: Path) -> Path:
-    """Bar chart of Dice per metabolite plus the median across metabolites.
+def _render_dice_bars(dice: dict[str, float], out_path: Path, threshold: float | None = VENTRICLE_DICE_GOOD) -> Path:
+    """Bar chart of excess Dice per metabolite plus the median across metabolites.
 
-    Colour runs from deep red (0) through amber at :data:`VENTRICLE_DICE_GOOD`
-    to deep green at :data:`VENTRICLE_DICE_FULL_GREEN` and above; the
-    threshold is also drawn as a dashed line and every bar carries its value,
-    so the reading never depends on colour alone.
+    Colour runs from deep red (:data:`VENTRICLE_DICE_FULL_RED`) through amber
+    at :data:`VENTRICLE_DICE_GOOD` to deep green at
+    :data:`VENTRICLE_DICE_FULL_GREEN`. The threshold is also drawn as a dashed
+    line (unless `threshold` is None: the prior was not placed the way it was
+    calibrated) and every bar carries its value, so the reading never depends
+    on colour alone.
     """
     import matplotlib
 
@@ -156,27 +162,32 @@ def _render_dice_bars(dice: dict[str, float], out_path: Path) -> Path:
 
     names = list(dice) + [f"median (N={len(dice)})"]
     values = list(dice.values()) + [float(np.median(list(dice.values())))]
-    norm = TwoSlopeNorm(vmin=0.0, vcenter=VENTRICLE_DICE_GOOD, vmax=VENTRICLE_DICE_FULL_GREEN)
+    norm = TwoSlopeNorm(vmin=VENTRICLE_DICE_FULL_RED, vcenter=VENTRICLE_DICE_GOOD, vmax=VENTRICLE_DICE_FULL_GREEN)
     cmap = plt.get_cmap("RdYlGn")
     x = np.arange(len(names), dtype=float)
     x[-1] += 0.6  # set the summary bar apart from the metabolites
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig, ax = plt.subplots(figsize=(max(5.5, 0.6 * len(names) + 2.0), 3.2), constrained_layout=True)
-    ax.bar(x, values, width=0.72, color=[cmap(norm(min(v, VENTRICLE_DICE_FULL_GREEN))) for v in values], edgecolor="#444", linewidth=[0.4] * len(dice) + [1.4])
-    ax.axhline(VENTRICLE_DICE_GOOD, color="#444", linestyle="--", linewidth=1, label=f"good ≥ {VENTRICLE_DICE_GOOD:g}")
-    ax.legend(loc="lower left", bbox_to_anchor=(0, 1.0), frameon=False, fontsize=8, handlelength=2.2)
-    top = max(0.4, max(values) + 0.1)
+    colours = [cmap(norm(min(max(v, VENTRICLE_DICE_FULL_RED), VENTRICLE_DICE_FULL_GREEN))) for v in values]
+    ax.bar(x, values, width=0.72, color=colours, edgecolor="#444", linewidth=[0.4] * len(dice) + [1.4])
+    ax.axhline(0, color="#999", linewidth=0.8)
+    if threshold is not None:
+        ax.axhline(threshold, color="#444", linestyle="--", linewidth=1, label=f"good ≥ {threshold:g}")
+        ax.legend(loc="lower left", bbox_to_anchor=(0, 1.0), frameon=False, fontsize=8, handlelength=2.2)
+    top = max(0.25, max(values) + 0.05)
+    bottom = min(-0.05, min(values) - 0.05)
+    span = top - bottom
     for xi, v in zip(x, values):
-        ax.text(xi, v + 0.01 * top, f"{v:.2f}", ha="center", va="bottom", fontsize=8)
+        ax.text(xi, v + 0.01 * span if v >= 0 else v - 0.01 * span, f"{v:.2f}", ha="center", va="bottom" if v >= 0 else "top", fontsize=8)
     ax.set_xticks(x, names, rotation=45, ha="right", fontsize=8)
-    ax.set_ylim(0, top)
+    ax.set_ylim(bottom, top)
     ax.set_xlim(x[0] - 0.6, x[-1] + 0.6)
-    ax.set_ylabel("Dice with lateral ventricles", fontsize=9)
+    ax.set_ylabel("Excess Dice with lateral ventricles", fontsize=9)
     ax.spines[["top", "right"]].set_visible(False)
     sm = plt.cm.ScalarMappable(norm=norm, cmap=cmap)
     cb = fig.colorbar(sm, ax=ax, pad=0.01, fraction=0.04)
-    cb.set_ticks([0, VENTRICLE_DICE_GOOD, VENTRICLE_DICE_FULL_GREEN])
+    cb.set_ticks([VENTRICLE_DICE_FULL_RED, 0, VENTRICLE_DICE_GOOD, VENTRICLE_DICE_FULL_GREEN])
     cb.ax.tick_params(labelsize=7)
     fig.savefig(out_path, dpi=150)
     plt.close(fig)
@@ -184,7 +195,8 @@ def _render_dice_bars(dice: dict[str, float], out_path: Path) -> Path:
 
 
 def build_ventricle_qc_sections(
-    config, subject: str, session: str | None, raw_maps: dict[str, Path], reference_ventricles: Path | None = None
+    config, subject: str, session: str | None, raw_maps: dict[str, Path], reference_ventricles: Path | None = None,
+    prior_probability: Path | None = None,
 ) -> list[tuple[str, str]]:
     """The ventricle section of the MRSI Raw tab.
 
@@ -192,12 +204,14 @@ def build_ventricle_qc_sections(
     result: every metabolite's detection on one shared slice and, when
     ``reference_ventricles`` (the subject's ventricles on the same native
     grid, see :func:`mrsiprep.qc.ventricles.ventricle_reference_mask`) is
-    given, a Dice bar chart and TSV. Returns [] (no section, not an error)
+    given, an excess-Dice bar chart and TSV. `prior_probability` is the
+    registered atlas prior (see :func:`mrsiprep.qc.ventricles.ventricle_prior`).
+    Returns [] (no section, not an error)
     if FSL's standard-space data isn't available, since this is a
     supplementary check on top of the required per-metabolite montages
     above it, not a hard dependency.
     """
-    result = run_ventricle_qc(raw_maps, reference_ventricles)
+    result = run_ventricle_qc(raw_maps, reference_ventricles, prior_probability=prior_probability)
     if result is None:
         return []
     detections = result.detections
@@ -206,7 +220,15 @@ def build_ventricle_qc_sections(
     # mismatched indices would be worse than skipping the check.
     if detections and len({det.signal.shape for det in detections}) > 1:
         return []
-    consensus_z = _consensus_slice([_slice_counts(det.detected) for det in detections], [_prior_slice_bias(det.prior) for det in detections])
+    reference = None
+    if reference_ventricles is not None and Path(reference_ventricles).exists():
+        reference = load_canonical(Path(reference_ventricles))[0] > 0.5
+        if detections and reference.shape != detections[0].signal.shape:
+            reference = None
+    # Centre the slice search on the subject's own ventricles when known,
+    # otherwise on the prior.
+    biases = [_prior_slice_bias(reference & det.brainmask if reference is not None else det.prior) for det in detections]
+    consensus_z = _consensus_slice([_slice_counts(det.detected) for det in detections], biases)
     if not detections or (consensus_z is None and not result.dice):
         return []
 
@@ -224,14 +246,17 @@ def build_ventricle_qc_sections(
     body = ""
     if consensus_z is not None:
         png_path = figures_dir / f"{out.stem}_ventricle-qc.png"
-        _render_ventricle_montage([(det.metabolite, det.signal, det.prior, det.detected) for det in detections], consensus_z, png_path)
+        _render_ventricle_montage(
+            [(det.metabolite, det.signal, det.prior, det.detected) for det in detections], consensus_z, png_path, reference
+        )
+        spacer = "<span style='display:inline-block;width:1.6em'></span>"
+        prior_label = "atlas prior (registered)" if result.calibrated else "atlas prior (placed from the MRSI header)"
         body += (
             "<p style='margin:0 0 0.6em'>"
-            f"<span style='{swatch.format('3px solid #d62728')}'></span>detected ventricle"
-            "<span style='display:inline-block;width:1.6em'></span>"
-            f"<span style='{swatch.format('2px dashed #bbb')}'></span>MNI prior"
-            "<span style='display:inline-block;width:1.6em'></span>"
-            f"<span style='color:#666'>native MRSI space, pre-coregistration &middot; all metabolites at z={consensus_z}</span>"
+            f"<span style='{swatch.format('3px solid #d62728')}'></span>detected ventricle{spacer}"
+            + (f"<span style='{swatch.format('2px solid #4fc3f7')}'></span>subject's ventricles (SynthSeg){spacer}" if reference is not None else "")
+            + f"<span style='{swatch.format('2px dashed #bbb')}'></span>{prior_label}{spacer}"
+            f"<span style='color:#666'>native MRSI space &middot; all metabolites at z={consensus_z}</span>"
             "</p>"
             f"<img src='figures/{png_path.name}'>"
         )
@@ -240,13 +265,27 @@ def build_ventricle_qc_sections(
 
     if result.dice:
         write_ventricle_qc_tsv(result, mrsi_derivative(config.derivative_dir, subject, session, desc="ventricleqc", suffix_override="tsv"))
-        bars = _render_dice_bars({row.metabolite: row.dice for row in result.dice}, figures_dir / f"{out.stem}_ventricle-dice.png")
+        bars = _render_dice_bars(
+            {row.metabolite: row.excess for row in result.dice}, figures_dir / f"{out.stem}_ventricle-dice.png",
+            threshold=VENTRICLE_DICE_GOOD if result.calibrated else None,
+        )
+        verdict = (
+            f"green from {VENTRICLE_DICE_GOOD:g}" if result.calibrated
+            else "no pass threshold: without a T1w-to-template registration the prior is placed from the MRSI header"
+        )
+        dx, dy, dz = result.median_offset
+        offset_note = (
+            f"Best match with the ventricles moved by x={dx:g}, y={dy:g}, z={dz:g} voxels (median over metabolites)"
+            + ("; an offset of 2 slices usually means the MRSI&rarr;T1w registration is off, not the map." if abs(dz) >= 2 else ".")
+        )
         body += (
             "<p style='margin:1em 0 0.6em'>"
-            f"<b>Dice with the subject's lateral ventricles</b> &middot; median {result.median_dice:.2f} "
-            f"<span style='color:#666'>(SynthSeg, moved to MRSI space by the MRSI&rarr;T1w transform; "
-            f"green from {VENTRICLE_DICE_GOOD:g})</span>"
+            f"<b>Excess Dice with the subject's lateral ventricles</b> &middot; median {result.median_excess:.2f} "
+            "<span style='color:#666'>(Dice of the detection with the SynthSeg ventricles in MRSI space, minus the "
+            "Dice of the same map with its voxels shuffled; the ventricles may move up to 2 slices and 1 voxel "
+            f"in-plane to absorb residual misregistration; {verdict})</span>"
             "</p>"
             f"<img src='figures/{bars.name}'>"
+            f"<p style='margin:0.4em 0 0;color:#666'>{offset_note}</p>"
         )
     return [("Ventricle visibility", body)]

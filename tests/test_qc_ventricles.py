@@ -8,7 +8,9 @@ import nibabel as nib
 import numpy as np
 
 from mrsiprep.qc.ventricles import (
-    DICE_GOOD,
+    DICE_EXCESS_GOOD,
+    PLACEMENT_HEADER,
+    PLACEMENT_REGISTRATION,
     MetaboliteVentricles,
     VentricleDice,
     VentricleQC,
@@ -23,6 +25,8 @@ from mrsiprep.qc.ventricles import (
     mni_to_native_placement,
     run_ventricle_qc,
     score_detections,
+    shuffled_dice,
+    ventricle_prior,
     ventricle_reference_mask,
     warp_prior_to_native,
     write_ventricle_qc_tsv,
@@ -236,40 +240,123 @@ class DetectVentriclesTests(unittest.TestCase):
         ), patch(f"{_MOD}.warp_prior_to_native", return_value=np.ones((4, 4, 3), dtype=bool)), patch(
             f"{_MOD}.detect_ventricle_mask", side_effect=[good, empty]
         ):
-            detections = detect_ventricles(raw_maps)
+            detections, placement = detect_ventricles(raw_maps)
+        self.assertEqual(placement, PLACEMENT_HEADER)
         self.assertEqual([d.metabolite for d in detections], ["Good", "NoDetection"])
         self.assertTrue(detections[0].detected.any())
         self.assertFalse(detections[1].detected.any())
 
 
+    def test_registered_prior_is_used_on_a_matching_grid(self):
+        signal = np.full((6, 6, 4), 10.0, dtype=np.float32)
+        signal[2:4, 2:4, 1:3] = 1.0
+        prior = np.zeros((6, 6, 4), dtype=np.float32)
+        prior[2:4, 2:4, 1:3] = 80.0
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sig_path, prior_path = Path(tmpdir) / "s.nii.gz", Path(tmpdir) / "p.nii.gz"
+            nib.save(nib.Nifti1Image(signal, np.eye(4)), sig_path)
+            nib.save(nib.Nifti1Image(prior, np.eye(4)), prior_path)
+            with patch(f"{_MOD}.lateral_ventricle_prior", return_value=(np.zeros((4, 4, 3)), np.eye(4))), patch(
+                f"{_MOD}.mni_brain_mask", return_value=(np.ones((4, 4, 3), dtype=bool), np.eye(4))
+            ), patch(f"{_MOD}.mni_to_native_placement") as header_placement:
+                detections, placement = detect_ventricles({"CrPCr": sig_path}, prior_probability=prior_path)
+        header_placement.assert_not_called()
+        self.assertEqual(placement, PLACEMENT_REGISTRATION)
+        self.assertEqual(int(detections[0].prior.sum()), 8)
+        self.assertTrue(detections[0].detected[2:4, 2:4, 1:3].all())
+
+
+class ShuffledDiceTests(unittest.TestCase):
+    def test_structureless_map_scores_near_its_shuffled_level(self):
+        rng = np.random.default_rng(1)
+        signal = rng.random((10, 10, 6)).astype(np.float32) + 1
+        brain = np.ones_like(signal, dtype=bool)
+        prior = np.zeros_like(brain)
+        prior[4:6, 3:7, 2:4] = True
+        detected = detect_ventricle_mask(signal, prior, brain)
+        self.assertLess(abs(dice(detected, prior) - shuffled_dice(signal, prior, brain, prior)), 0.15)
+
+    def test_dark_ventricles_beat_the_shuffled_level(self):
+        signal = np.random.default_rng(3).uniform(5, 15, (12, 12, 8)).astype(np.float32)
+        brain = np.ones_like(signal, dtype=bool)
+        prior = np.zeros_like(brain)
+        prior[5:7, 4:8, 3:5] = True
+        signal[prior] = 1.0
+        detected = detect_ventricle_mask(signal, prior, brain)
+        self.assertGreater(dice(detected, prior) - shuffled_dice(signal, prior, brain, prior), 0.2)
+
+    def test_reproducible(self):
+        signal = np.random.default_rng(2).random((8, 8, 4)).astype(np.float32) + 1
+        brain = np.ones_like(signal, dtype=bool)
+        prior = np.zeros_like(brain)
+        prior[3:5, 3:5, 1:3] = True
+        self.assertEqual(shuffled_dice(signal, prior, brain, prior), shuffled_dice(signal, prior, brain, prior))
+
+
+def _map_with_dark(block, shape=(14, 14, 12), seed=0):
+    """A noisy map, darker in `block` (a tuple of slices)."""
+    signal = np.random.default_rng(seed).uniform(5, 15, shape).astype(np.float32)
+    signal[block] = 1.0
+    return signal
+
+
+_VENT = (slice(6, 8), slice(5, 9), slice(5, 7))
+
+
+def _ventricle_detection(met, signal, prior):
+    brain = np.ones(signal.shape, dtype=bool)
+    return MetaboliteVentricles(met, signal, prior, detect_ventricle_mask(signal, prior, brain), brain)
+
+
 class ScoreDetectionsTests(unittest.TestCase):
-    def test_scores_each_detection_against_the_reference(self):
-        reference = np.zeros((4, 4, 3), dtype=bool)
-        reference[:2, :, 1] = True
-        miss = np.zeros((4, 4, 3), dtype=bool)
-        miss[3, 3, 0] = True
-        scores = score_detections([_detection("A", reference.copy()), _detection("B", miss)], reference)
-        self.assertEqual([(s.metabolite, s.dice) for s in scores], [("A", 1.0), ("B", 0.0)])
-        self.assertEqual(scores[0].n_reference, int(reference.sum()))
+    def setUp(self):
+        self.reference = np.zeros((14, 14, 12), dtype=bool)
+        self.reference[_VENT] = True
+
+    def test_dark_ventricles_score_above_a_map_without_them(self):
+        visible = _ventricle_detection("A", _map_with_dark(_VENT), self.reference.copy())
+        flat = _ventricle_detection("B", _map_with_dark((slice(0, 2), slice(0, 2), slice(0, 2))), self.reference.copy())
+        a, b = score_detections([visible, flat], self.reference)
+        self.assertEqual(a.n_reference, int(self.reference.sum()))
+        self.assertGreater(a.excess, 0.1)
+        self.assertLess(b.excess, 0.05)
+        self.assertEqual(a.offset, (0, 0, 0))
+
+    def test_a_two_slice_registration_offset_is_absorbed_and_reported(self):
+        moved = (slice(6, 8), slice(5, 9), slice(7, 9))  # the dark region sits 2 slices higher
+        aligned = score_detections([_ventricle_detection("A", _map_with_dark(_VENT), self.reference.copy())], self.reference)[0]
+        offset = score_detections([_ventricle_detection("A", _map_with_dark(moved), self.reference.copy())], self.reference)[0]
+        self.assertEqual(offset.offset[2], 2)
+        self.assertGreater(offset.excess, 0.05)
+        self.assertAlmostEqual(offset.dice, aligned.dice, delta=0.12)
 
     def test_restricts_the_reference_to_each_maps_coverage(self):
-        reference = np.ones((4, 4, 3), dtype=bool)
-        det = _detection("A", reference.copy())
-        det.brainmask[:] = False
-        det.brainmask[0, 0, 0] = True
-        det.detected = det.brainmask.copy()
-        self.assertEqual(score_detections([det], reference)[0].dice, 1.0)
+        det = _ventricle_detection("A", _map_with_dark(_VENT), self.reference.copy())
+        det.brainmask[:, :, 6:] = False
+        self.assertEqual(score_detections([det], np.ones((14, 14, 12), dtype=bool))[0].n_reference, int(det.brainmask.sum()))
 
     def test_skips_maps_on_another_grid(self):
         self.assertEqual(score_detections([_detection("A", np.zeros((2, 2, 2), dtype=bool), (2, 2, 2))], np.ones((4, 4, 3), dtype=bool)), [])
 
 
 class VentricleQcResultTests(unittest.TestCase):
-    def test_median_and_pass_flag(self):
-        result = VentricleQC(dice=[VentricleDice("A", 0.30, 1, 1), VentricleDice("B", 0.10, 1, 1), VentricleDice("C", DICE_GOOD, 1, 1)])
-        self.assertAlmostEqual(result.median_dice, DICE_GOOD)
+    def test_median_excess_and_pass_flag(self):
+        scores = [
+            VentricleDice("A", 0.40, 1, 1, dice_shuffled=0.20),
+            VentricleDice("B", 0.20, 1, 1, dice_shuffled=0.20),
+            VentricleDice("C", DICE_EXCESS_GOOD, 1, 1, dice_shuffled=0.0),
+        ]
+        result = VentricleQC(dice=scores, placement=PLACEMENT_REGISTRATION)
+        self.assertEqual(result.median_excess, DICE_EXCESS_GOOD)
+        self.assertAlmostEqual(result.median_dice, 0.20)
         self.assertTrue(result.passed)
-        self.assertFalse(VentricleQC(dice=[VentricleDice("A", 0.05, 1, 1)]).passed)
+        failing = [VentricleDice("A", 0.30, 1, 1, dice_shuffled=0.29)]
+        self.assertFalse(VentricleQC(dice=failing, placement=PLACEMENT_REGISTRATION).passed)
+
+    def test_header_placement_gets_no_verdict(self):
+        result = VentricleQC(dice=[VentricleDice("A", 0.5, 1, 1, dice_shuffled=0.1)], placement=PLACEMENT_HEADER)
+        self.assertAlmostEqual(result.median_excess, 0.4)
+        self.assertIsNone(result.passed)
 
     def test_no_reference_means_no_verdict(self):
         result = VentricleQC(detections=[_detection("A", np.zeros((4, 4, 3), dtype=bool))])
@@ -288,23 +375,51 @@ class RunVentricleQcTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             vent = Path(tmpdir) / "vent.nii.gz"
             nib.save(nib.Nifti1Image(detected.astype(np.uint8), np.eye(4)), vent)
-            with patch(f"{_MOD}.detect_ventricles", return_value=[_detection("A", detected)]):
+            with patch(f"{_MOD}.detect_ventricles", return_value=([_detection("A", detected)], PLACEMENT_HEADER)):
                 without = run_ventricle_qc({"A": Path("a.nii.gz")})
                 missing = run_ventricle_qc({"A": Path("a.nii.gz")}, reference_ventricles=Path(tmpdir) / "absent.nii.gz")
                 with_ref = run_ventricle_qc({"A": Path("a.nii.gz")}, reference_ventricles=vent)
         self.assertEqual(without.dice, [])
         self.assertEqual(missing.dice, [])
-        self.assertEqual(with_ref.median_dice, 1.0)
+        self.assertEqual([d.metabolite for d in with_ref.dice], ["A"])
 
 
 class WriteVentricleQcTsvTests(unittest.TestCase):
     def test_one_row_per_metabolite_plus_median(self):
-        result = VentricleQC(dice=[VentricleDice("CrPCr", 1.0, 8, 8), VentricleDice("Glu", 0.0, 1, 8)])
+        result = VentricleQC(
+            dice=[
+                VentricleDice("CrPCr", 1.0, 8, 8, dice_shuffled=0.2, offset=(0, 0, -2)),
+                VentricleDice("Glu", 0.0, 1, 8, dice_shuffled=0.2, offset=(0, 1, -1)),
+            ],
+            placement=PLACEMENT_REGISTRATION,
+        )
         with tempfile.TemporaryDirectory() as tmpdir:
             rows = write_ventricle_qc_tsv(result, Path(tmpdir) / "q.tsv").read_text().splitlines()
-        self.assertEqual(rows[0].split("\t"), ["metabolite", "dice", "n_detected", "n_reference"])
-        self.assertEqual(rows[1].split("\t"), ["CrPCr", "1.0", "8", "8"])
-        self.assertEqual(rows[3].split("\t")[:2], ["median", "0.5"])
+        self.assertEqual(
+            rows[0].split("\t"),
+            ["metabolite", "dice_excess", "dice", "dice_shuffled", "offset_x", "offset_y", "offset_z", "n_detected", "n_reference", "placement"],
+        )
+        self.assertEqual(rows[1].split("\t"), ["CrPCr", "0.8", "1.0", "0.2", "0", "0", "-2", "8", "8", "registration"])
+        self.assertEqual(rows[3].split("\t")[:7], ["median", "0.3", "0.5", "0.2", "0", "0.5", "-1.5"])
+
+
+class VentriclePriorTests(unittest.TestCase):
+    def test_none_without_a_template_transform(self):
+        config = SimpleNamespace(derivative_dir=Path("/tmp/deriv"), work_dir=Path("/tmp/work"))
+        self.assertIsNone(ventricle_prior(config, "01", "01", Path("t1.nii.gz"), Path("ref.nii.gz"), [], [Path("x.mat")]))
+
+    def test_reuses_an_existing_prior(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config = SimpleNamespace(derivative_dir=Path(tmpdir) / "d", work_dir=Path(tmpdir) / "w", overwrite=False)
+            from mrsiprep.io.naming import resampling_work_path
+
+            existing = resampling_work_path(config.work_dir, "01", "01", label="latventprior", suffix_override="probseg")
+            existing.parent.mkdir(parents=True)
+            existing.touch()
+            with patch(f"{_MOD}.resample_ventricle_prior") as resample:
+                out = ventricle_prior(config, "01", "01", Path("t1.nii.gz"), Path("ref.nii.gz"), [Path("a")], [Path("b")])
+            resample.assert_not_called()
+            self.assertEqual(out, existing)
 
 
 class VentricleReferenceMaskTests(unittest.TestCase):

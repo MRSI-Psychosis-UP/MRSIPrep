@@ -125,8 +125,11 @@ the MRSI acquisition data lives in a separate folder from the BIDS root
 (e.g. a different disk or project tree), pass `--mrsi-input-dir
 /path/to/mrsi/root` (a host path with `mrsiprep-docker`) to read
 `derivatives/mrsi-orig/...` from there instead; the T1w anatomicals are
-still read from `bids_dir`. `mrsinmrs.json`'s default location moves with
-`--mrsi-input-dir` too, unless `--mrsinmrs-file` is also given explicitly.
+still read from `bids_dir`. You can also point `--mrsi-input-dir` at the
+`derivatives/mrsi-orig` folder itself; MRSIPrep reads that folder rather than
+looking for another `derivatives/mrsi-orig` inside it. `mrsinmrs.json`'s
+default location moves with `--mrsi-input-dir` too, unless `--mrsinmrs-file`
+is also given explicitly.
 
 See [MRSinMRS](mrsinmrs.md) for the full dictionary structure, required
 fields, and unit conventions.

@@ -40,6 +40,19 @@ class T1TableTests(unittest.TestCase):
         self.assertEqual(_config(t1_pattern="acq-memprage_T1w,acq-mprage_T1w").t1_pattern, "acq-memprage_T1w,acq-mprage_T1w")
 
 
+class MrsiInputDirTests(unittest.TestCase):
+    def test_mrsi_orig_folder_resolves_to_its_project_root(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            project = Path(tmpdir).resolve() / "project"
+            mrsi_orig = project / "derivatives" / "mrsi-orig"
+            mrsi_orig.mkdir(parents=True)
+            (mrsi_orig / "mrsinmrs.json").write_text(json.dumps({"CommonMetadata": {"Nucleus": "1H"}}))
+            config = _config(mrsi_input_dir=str(mrsi_orig))
+            self.assertEqual(config.mrsi_input_dir, project)
+            self.assertEqual(config.mrsinmrs_file, mrsi_orig / "mrsinmrs.json")
+            self.assertEqual(config.mrsinmrs["CommonMetadata"]["Nucleus"], "1H")
+
+
 class RequiredFieldTests(unittest.TestCase):
     def test_missing_metabolites_raises(self):
         with self.assertRaisesRegex(ValueError, "--metabolites"):

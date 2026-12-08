@@ -261,8 +261,44 @@ class MetadataDockerWrapperTests(unittest.TestCase):
                 with patch.object(wrapper.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run:
                     self.assertEqual(wrapper.main(), 0)
             command = run.call_args.args[0]
-            self.assertIn(f"{mrsi_dir}:/mrsi-input:ro", command)
-            self.assertEqual(command[command.index("--mrsi-input-dir") + 1], "/mrsi-input")
+            self.assertIn(f"{mrsi_dir}:/input-mrsi:ro", command)
+            self.assertEqual(command[command.index("--mrsi-input-dir") + 1], "/input-mrsi")
+
+    def test_mrsi_data_folder_mount_keeps_maps_and_metadata_discoverable(self):
+        from mrsiprep.io.bids import BIDSLayout
+        from mrsiprep.io.loaders import load_mrsi_inputs
+
+        wrapper = self.wrapper
+        for selected in ("", "derivatives", "derivatives/mrsi-orig", "derivatives/mrsi-orig/sub-01/ses-01"):
+            with self.subTest(selected=selected), tempfile.TemporaryDirectory() as td, redirect_stdout(io.StringIO()):
+                root = Path(td)
+                project = root / "project"
+                data_dir = project / "derivatives/mrsi-orig/sub-01/ses-01"
+                data_dir.mkdir(parents=True)
+                signal = data_dir / "sub-01_ses-01_space-orig_met-CrPCr_desc-signal_mrsi.nii.gz"
+                signal.touch()
+                metadata = project / "derivatives/mrsi-orig/mrsinmrs.json"
+                metadata.write_text(json.dumps({"CommonMetadata": {"Nucleus": "1H"}}))
+                host_dir = project / selected
+                argv = ["mrsiprep-docker", str(root / "bids"), str(root / "out"), "participant", "--mrsi-input-dir", str(host_dir)]
+                with patch.object(sys, "argv", argv), patch.object(wrapper, "check_docker", return_value=1), patch.object(wrapper, "check_image", return_value=True):
+                    with patch.object(wrapper.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run:
+                        self.assertEqual(wrapper.main(), 0)
+                command = run.call_args.args[0]
+                expected_target = str(Path("/input-mrsi") / selected)
+                self.assertIn(f"{host_dir}:{expected_target}:ro", command)
+                self.assertEqual(command[command.index("--mrsi-input-dir") + 1], "/input-mrsi")
+
+                # Emulate Docker's bind mount without starting a processing run.
+                namespace = root / "container"
+                mount = namespace / expected_target.lstrip("/")
+                mount.parent.mkdir(parents=True, exist_ok=True)
+                mount.symlink_to(host_dir, target_is_directory=True)
+                container_root = namespace / "input-mrsi"
+                inputs = load_mrsi_inputs(BIDSLayout(root / "bids", mrsi_input_dir=container_root), "01", "01", ["CrPCr"])
+                self.assertEqual(inputs.metabolite_maps["CrPCr"].resolve(), signal)
+                if "sub-01" not in selected:
+                    self.assertEqual(load_mrsinmrs(container_root)["CommonMetadata"]["Nucleus"], "1H")
 
     def test_missing_mrsi_input_dir_fails_before_docker_is_used(self):
         wrapper = self.wrapper

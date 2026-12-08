@@ -173,9 +173,9 @@ is the worked example:
 
 | Layer | Where | Ventricle example |
 |---|---|---|
-| Compute | `mrsiprep/qc/<feature>.py` | `run_ventricle_qc(raw_maps, reference_ventricles)` returns a `VentricleQC` with per-metabolite Dice, `median_dice` and `passed` |
-| Render | `mrsiprep/reports/<feature>_overview.py` | `build_ventricle_qc_sections(...)` calls `run_ventricle_qc` and draws the montage and Dice bars |
-| Wire | `mrsiprep/workflows/steps.py` | `_step_ventricle_qc(...)` builds the reference and calls the report, from the reports step |
+| Compute | `mrsiprep/qc/<feature>.py` | `run_ventricle_qc(raw_maps, reference_ventricles, prior_probability)` returns a `VentricleQC` with per-metabolite excess Dice, `median_excess` and `passed` |
+| Render | `mrsiprep/reports/<feature>_overview.py` | `build_ventricle_qc_sections(...)` calls `run_ventricle_qc` and draws the montage and excess-Dice bars |
+| Wire | `mrsiprep/workflows/steps.py` | `_step_ventricle_qc(...)` builds the reference and the registered prior and calls the report, from the reports step |
 
 Guidelines for a new module:
 
@@ -190,7 +190,7 @@ Guidelines for a new module:
   through `mrsi_derivative(...)`, and add `<name>` to `_CONFOUND_DESCS` in
   `mrsiprep/io/naming.py`.
 - Keep pass/fail thresholds as module-level constants with a comment on where
-  the value comes from (e.g. `DICE_GOOD = 0.15` and the pilot data behind it).
+  the value comes from (e.g. `DICE_EXCESS_GOOD` and the pilot data behind it).
 - Put compute tests in `tests/test_qc_<feature>.py` and rendering tests with
   the report's tests; `tests/test_qc_ventricles.py` and
   `tests/test_ventricle_overview_units.py` show the split.
@@ -203,8 +203,9 @@ from mrsiprep.qc.ventricles import run_ventricle_qc
 result = run_ventricle_qc(
     {"CrPCr": "sub-01_ses-01_space-mrsi_met-CrPCr_desc-signal_mrsi.nii.gz"},
     reference_ventricles="sub-01_ses-01_space-mrsi_label-latvent_mask.nii.gz",
+    prior_probability="latventprior_probseg.nii.gz",  # optional, see ventricle_prior
 )
-print(result.median_dice, result.passed)
+print(result.median_excess, result.passed)
 ```
 
 ## A note on scope

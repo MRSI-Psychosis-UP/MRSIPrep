@@ -125,13 +125,15 @@ class MRSIPrepConfig:
             raise ValueError("--ref-met is required (reference metabolite used to build the MRSI registration target).")
 
     def _resolve_paths(self) -> None:
-        from mrsiprep.io.bids import load_bids_filters
+        from mrsiprep.io.bids import load_bids_filters, mrsi_input_root
         from mrsiprep.io.mrsinmrs import load_mrsinmrs
 
         self.bids_dir = Path(self.bids_dir).resolve()
         self.output_dir = Path(self.output_dir).resolve()
+        # A derivatives/mrsi-<space> folder given directly stands for its
+        # project root, so mrsinmrs.json is looked for next to the maps.
         self.mrsi_input_dir = (
-            Path(self.mrsi_input_dir).resolve() if self.mrsi_input_dir is not None else self.bids_dir
+            mrsi_input_root(self.mrsi_input_dir) if self.mrsi_input_dir is not None else self.bids_dir
         )
         if self.bids_filter_file is not None:
             self.bids_filter_file = Path(self.bids_filter_file).resolve()

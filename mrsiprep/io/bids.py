@@ -70,25 +70,26 @@ def load_bids_filters(path: str | Path | None) -> dict:
     return data
 
 
-def _normalize_mrsi_input_dir(mrsi_input_dir: str | Path) -> Path:
+def mrsi_input_root(mrsi_input_dir: str | Path) -> Path:
     """Resolve --mrsi-input-dir to the bids_dir-equivalent root
     _mrsi_input_roots() expects, accepting either that root directly or the
     mrsi-<space> data folder itself (e.g. a path ending in
-    "derivatives/mrsi-orig" or "derivatives/mrsiprep/sub-X/ses-Y/mrsi/orig")
-    -- a natural thing to point at, since that is where the files actually
-    are. Walks back up past any "mrsi-<space>"/"mrsi"/"derivatives" and
-    "sub-*"/"ses-*" path segments it finds at the tail, so either spelling
-    resolves to the same root.
+    "derivatives/mrsi-orig", optionally followed by subject/session folders).
+    Only strip a recognized derivatives layout: a project or Docker mount
+    named "mrsi-input" is itself a valid root and must remain unchanged.
     """
     path = Path(mrsi_input_dir).resolve()
-    parts = list(path.parts)
-    while parts:
-        tail = parts[-1]
-        if tail == "derivatives" or tail.startswith("mrsi-") or tail == "mrsi" or re.fullmatch(r"(sub|ses)-.+", tail):
-            parts.pop()
-            continue
-        break
-    return Path(*parts) if parts else path
+    if path.name == "derivatives":
+        return path.parent
+    candidate = path
+    while re.fullmatch(r"(sub|ses)-.+", candidate.name):
+        candidate = candidate.parent
+    if candidate.name.startswith("mrsi-") and candidate.parent.name == "derivatives":
+        return candidate.parent.parent
+    return path
+
+
+_normalize_mrsi_input_dir = mrsi_input_root
 
 
 class BIDSLayout:
@@ -115,7 +116,7 @@ class BIDSLayout:
         # natural thing to point at directly, so it's auto-normalized back
         # to the root level _mrsi_input_roots() expects, rather than
         # silently doubling "derivatives/mrsi-<space>" in the looked-up path.
-        self.mrsi_root = _normalize_mrsi_input_dir(mrsi_input_dir) if mrsi_input_dir is not None else self.bids_dir
+        self.mrsi_root = mrsi_input_root(mrsi_input_dir) if mrsi_input_dir is not None else self.bids_dir
         self.mrsi_derivatives = self.mrsi_root / "derivatives"
         self.filters = filters or {}
         # Alias spellings tried when a metabolite's map isn't found under its

@@ -875,6 +875,38 @@ class ScanMetabolitesFromFilenamesTests(unittest.TestCase):
 
             self.assertEqual(_scan_metabolites_from_filenames(root), ["CrPCr"])
 
+    def test_accepts_the_mrsi_orig_folder_itself(self):
+        with tempfile.TemporaryDirectory() as td:
+            mrsi_orig = Path(td) / "derivatives" / "mrsi-orig"
+            (mrsi_orig / "sub-01" / "ses-01").mkdir(parents=True)
+            (mrsi_orig / "sub-01" / "ses-01" / "sub-01_ses-01_space-orig_met-NAA_desc-signal_mrsi.nii.gz").touch()
+            self.assertEqual(_scan_metabolites_from_filenames(mrsi_orig), ["NAA"])
+
+
+class WizardMrsiInputDirTests(unittest.TestCase):
+    def test_mrsi_orig_folder_is_not_looked_for_inside_itself(self):
+        with tempfile.TemporaryDirectory() as td:
+            project = Path(td) / "project"
+            mrsi_orig = project / "derivatives" / "mrsi-orig"
+            (mrsi_orig / "sub-01" / "ses-01").mkdir(parents=True)
+            (mrsi_orig / "mrsinmrs.json").write_text("{}")
+
+            at = _new_app()
+            _choose_outcome(at, "normalize")
+            at.text_input(key="wizard_field_bids_dir").set_value(str(Path(td) / "bids")).run()
+            at.radio(key="wizard_field_mrsi_input_dir_mode").set_value("Specify a path").run()
+            at.text_input(key="wizard_field_mrsi_input_dir").set_value(str(mrsi_orig)).run()
+
+            self.assertEqual(len(at.exception), 0)
+            captions = " ".join(c.value for c in at.caption)
+            self.assertIn("Found:", captions)
+            self.assertIn("`mrsi-orig`", captions)
+            self.assertNotIn("mrsi-orig/derivatives", captions)
+            self.assertEqual(
+                at.text_input(key="wizard_field_mrsinmrs_file").value,
+                f"{project.resolve()}/derivatives/mrsi-orig/mrsinmrs.json",
+            )
+
 
 class WizardScanMetabolitesButtonTests(unittest.TestCase):
     def test_scan_button_discovers_and_selects_metabolites_from_real_filenames(self):

@@ -4,23 +4,45 @@ ventricles are?
 CSF holds almost no metabolites, so in an intact map the lateral ventricles
 show up as a dark region; motion blurs, displaces or erases them.
 
-Detection runs in each recording's own native MRSI grid and uses no T1w
-coregistration: a cheap, prior-only placement (translation + per-axis scale
-from brainmask centroid/extent, no iterative registration) drops the
-Harvard-Oxford lateral-ventricle prior into native space, then a local
-darker-than-surroundings threshold detects what (if anything) actually looks
-like ventricle in each metabolite's own raw signal.
+Detection runs in each recording's native MRSI grid. The Harvard-Oxford
+lateral-ventricle prior is carried into that grid, then a local
+darker-than-surroundings threshold keeps what actually looks like ventricle in
+each metabolite's own signal.
 
-The darkness of the detected region is deliberately not used as a score: the
-detector always finds the darkest nearby voxels, and a damaged map has more of
-them, so that ratio inverts direction on real data (see
-experiments/native_space_ventricle_qc.py). Each detection is scored instead by
-its Dice overlap with the subject's own ventricles, SynthSeg lateral
-ventricles moved into MRSI space through the MRSI->T1w transform. On a 7T
-motion pilot (4 subjects, still vs. moving) this overlap separated every still
-scan from every moving scan for each of 11 metabolites (median-metabolite Dice
-0.154-0.248 still, 0.000-0.101 moving), which is where :data:`DICE_GOOD` (0.15)
-comes from: it falls between the lowest still and the highest moving median.
+The prior is placed through the run's registrations (MNI -> T1w -> MRSI) when a
+T1w-to-template transform exists. Otherwise it falls back to a translation and
+per-axis scale matched from brain extents, which ignores head tilt: on a 7T
+motion pilot the head was pitched 15-42 degrees against the MRSI axes and that
+placement missed the ventricles by several slices.
+
+The darkness of the detected region is not used as a score: the detector
+always finds the darkest nearby voxels, and a damaged map has more of them.
+Each detection is scored instead by its Dice overlap with the subject's own
+ventricles (SynthSeg lateral ventricles moved into MRSI space through the
+MRSI->T1w transform), minus the mean Dice of the same detector on the map with
+its brain voxels shuffled. The prior and the reference go through the same
+registration, so even a structureless map overlaps the ventricles somewhat;
+the shuffled Dice measures that and the difference (the excess Dice) is what
+the map's own contrast adds.
+
+Residual MRSI->T1w misregistration of a slice or two is common at ~5 mm and
+would otherwise read as "ventricles not visible". The prior and reference are
+therefore moved together by up to :data:`MAX_OFFSET` voxels and the best
+overlap is kept; the shuffled maps get the same search, so chance stays
+matched. The best offset is reported: a consistent one of 2 slices points at
+the registration rather than the map.
+
+On the 7T pilot (4 subjects, each scanned still and while moving, 11
+metabolites, MRSIPrep's own registrations) the median excess Dice was
+0.092-0.193 for the still scans and -0.027-0.061 for the moving ones
+(:data:`CALIBRATION_STILL`, :data:`CALIBRATION_MOVING`), and
+:data:`DICE_EXCESS_GOOD` (0.075) sits between the two. Four subjects is a small
+sample: read the verdict as a flag to look at the maps, not a hard cut.
+Scrambled maps score about 0 and heavy blur (sigma 1.5 voxels) fails 3 of 4
+still scans; a whole-map shift within :data:`MAX_OFFSET` is absorbed by design
+and shows up as the reported offset instead. The threshold applies only to the
+registered placement; with the fallback placement the scores are reported
+without a verdict.
 
 Typical use outside the pipeline::
 
@@ -32,6 +54,7 @@ Typical use outside the pipeline::
 from __future__ import annotations
 
 import csv
+import itertools
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -45,9 +68,18 @@ _HO_ATLAS_RELATIVE = Path("data/atlases/HarvardOxford/HarvardOxford-sub-prob-2mm
 _MNI_BRAIN_MASK_RELATIVE = Path("data/standard/MNI152_T1_2mm_brain_mask.nii.gz")
 # SynthSeg / FreeSurfer aseg labels of the left and right lateral ventricles.
 SYNTHSEG_LATERAL_VENTRICLE_LABELS = (4, 43)
-# Median Dice at or above this counts as "ventricles resolved" (see the module
-# docstring for where the value comes from).
-DICE_GOOD = 0.15
+# Median excess Dice at or above this counts as "ventricles resolved" (see the
+# module docstring for where the value comes from).
+DICE_EXCESS_GOOD = 0.075
+CALIBRATION_STILL = "0.092-0.193"
+CALIBRATION_MOVING = "-0.027-0.061"
+# Largest offset (canonical x, y, z voxels) the reference may be moved by.
+MAX_OFFSET = (1, 1, 2)
+# Shuffled copies per map for the chance-level Dice, and the prior threshold.
+N_SHUFFLES = 20
+PRIOR_THRESHOLD = 50.0
+PLACEMENT_REGISTRATION = "registration"
+PLACEMENT_HEADER = "header"
 
 
 @dataclass
@@ -69,6 +101,13 @@ class VentricleDice:
     dice: float
     n_detected: int
     n_reference: int
+    dice_shuffled: float = 0.0
+    offset: tuple[int, int, int] = (0, 0, 0)
+
+    @property
+    def excess(self) -> float:
+        """Dice beyond what the same detector reaches on the shuffled map."""
+        return self.dice - self.dice_shuffled
 
 
 @dataclass
@@ -77,16 +116,39 @@ class VentricleQC:
 
     detections: list[MetaboliteVentricles] = field(default_factory=list)
     dice: list[VentricleDice] = field(default_factory=list)
+    placement: str = PLACEMENT_HEADER
 
     @property
     def median_dice(self) -> float | None:
         return float(np.median([d.dice for d in self.dice])) if self.dice else None
 
     @property
+    def median_excess(self) -> float | None:
+        return float(np.median([d.excess for d in self.dice])) if self.dice else None
+
+    @property
+    def median_offset(self) -> tuple[float, float, float] | None:
+        """Median best offset (canonical x, y, z voxels) across metabolites."""
+        if not self.dice:
+            return None
+        return tuple(float(np.median([d.offset[axis] for d in self.dice])) for axis in range(3))
+
+    @property
+    def calibrated(self) -> bool:
+        """The threshold applies: the prior was placed through the registrations."""
+        return self.placement == PLACEMENT_REGISTRATION
+
+    @property
     def passed(self) -> bool | None:
-        """Median Dice at or above :data:`DICE_GOOD`; None without a reference."""
-        median = self.median_dice
-        return None if median is None else median >= DICE_GOOD
+        """Median excess Dice at or above :data:`DICE_EXCESS_GOOD`.
+
+        None without a reference, or when the prior was placed from the header
+        (the threshold was calibrated with the registered placement).
+        """
+        median = self.median_excess
+        if median is None or not self.calibrated:
+            return None
+        return median >= DICE_EXCESS_GOOD
 
 
 def _fsl_standard_path(relative: Path) -> Path | None:
@@ -199,6 +261,22 @@ def warp_prior_to_native(
     return (sampled >= threshold).reshape(native_shape)
 
 
+def _search_and_shell(prior_roi: np.ndarray, brainmask: np.ndarray, search_dilate: int = 2) -> tuple[np.ndarray, np.ndarray]:
+    """Where detection looks (the dilated prior) and the shell it is compared with."""
+    from scipy.ndimage import binary_dilation
+
+    search_region = binary_dilation(prior_roi, iterations=search_dilate) & brainmask
+    reference_shell = binary_dilation(search_region, iterations=1) & ~search_region & brainmask
+    return search_region, reference_shell
+
+
+def _detect(signal: np.ndarray, search_region: np.ndarray, reference_shell: np.ndarray, threshold_percentile: float = 35.0) -> np.ndarray:
+    if not reference_shell.any():
+        return np.zeros_like(search_region)
+    threshold = np.percentile(signal[reference_shell], threshold_percentile)
+    return search_region & (signal <= threshold)
+
+
 def detect_ventricle_mask(
     signal: np.ndarray, prior_roi: np.ndarray, brainmask: np.ndarray, search_dilate: int = 2, threshold_percentile: float = 35.0
 ) -> np.ndarray:
@@ -209,14 +287,89 @@ def detect_ventricle_mask(
     darker than its surroundings, this comes back empty/small -- itself
     informative, not a failure.
     """
-    from scipy.ndimage import binary_dilation
+    search_region, reference_shell = _search_and_shell(prior_roi, brainmask, search_dilate)
+    return _detect(signal, search_region, reference_shell, threshold_percentile)
 
-    search_region = binary_dilation(prior_roi, iterations=search_dilate) & brainmask
-    reference_shell = binary_dilation(search_region, iterations=1) & ~search_region & brainmask
-    if reference_shell.sum() == 0:
-        return np.zeros_like(prior_roi)
-    threshold = np.percentile(signal[reference_shell], threshold_percentile)
-    return search_region & (signal <= threshold)
+
+def _offsets(max_offset: tuple[int, int, int] = MAX_OFFSET) -> list[tuple[int, int, int]]:
+    """Every offset within `max_offset`, smallest first so ties keep the smallest."""
+    grid = itertools.product(*(range(-m, m + 1) for m in max_offset))
+    return sorted(grid, key=lambda o: (sum(abs(v) for v in o), o))
+
+
+def _shifted(mask: np.ndarray, offset: tuple[int, int, int]) -> np.ndarray:
+    """`mask` moved by `offset` voxels, without wrapping around."""
+    out = np.zeros_like(mask)
+    src = tuple(slice(max(0, -k), n - max(0, k)) for k, n in zip(offset, mask.shape))
+    dst = tuple(slice(max(0, k), n - max(0, -k)) for k, n in zip(offset, mask.shape))
+    out[dst] = mask[src]
+    return out
+
+
+def _crop_box(masks: list[np.ndarray], margin: int) -> tuple[slice, ...]:
+    """Bounding box of the masks' union, grown by `margin` voxels."""
+    union = np.logical_or.reduce(masks)
+    if not union.any():
+        return tuple(slice(0, n) for n in union.shape)
+    idx = np.argwhere(union)
+    return tuple(slice(max(0, lo - margin), min(n, hi + margin + 1)) for lo, hi, n in zip(idx.min(0), idx.max(0), union.shape))
+
+
+def offset_tolerant_dice(
+    signal: np.ndarray, prior_roi: np.ndarray, brainmask: np.ndarray, reference: np.ndarray,
+    n: int = N_SHUFFLES, seed: int = 0, max_offset: tuple[int, int, int] = MAX_OFFSET,
+) -> tuple[float, float, tuple[int, int, int]]:
+    """Best Dice over offsets of the prior and reference, its chance level, and the offset.
+
+    The prior and reference are moved together by every offset within
+    `max_offset`; detection runs in each moved prior and is scored against the
+    reference moved the same way. The chance level is the mean, over `n`
+    copies of the map with its brain voxels shuffled, of the same best-of
+    search. Work is cropped to the region the offsets can reach.
+    """
+    if not brainmask.any():
+        return 0.0, 0.0, (0, 0, 0)
+    box = _crop_box([prior_roi, reference], margin=max(max_offset) + 4)
+    prior_c, brain_c, ref_c = prior_roi[box], brainmask[box], reference[box]
+    offsets = _offsets(max_offset)
+    regions = [_search_and_shell(_shifted(prior_c, o) & brain_c, brain_c) for o in offsets]
+    refs = [_shifted(ref_c, o) & brain_c for o in offsets]
+
+    def best(values: np.ndarray) -> tuple[float, int]:
+        scores = [dice(_detect(values, *region), ref) for region, ref in zip(regions, refs)]
+        index = int(np.argmax(scores))
+        return scores[index], index
+
+    observed, index = best(signal[box])
+    rng = np.random.default_rng(seed)
+    brain_values = signal[brainmask]
+    shuffled = signal.copy()
+    chance = []
+    for _ in range(n):
+        shuffled[brainmask] = rng.permutation(brain_values)
+        chance.append(best(shuffled[box])[0])
+    return observed, float(np.mean(chance)), offsets[index]
+
+
+def shuffled_dice(
+    signal: np.ndarray, prior_roi: np.ndarray, brainmask: np.ndarray, reference: np.ndarray, n: int = N_SHUFFLES, seed: int = 0
+) -> float:
+    """Mean Dice with `reference` of the detector run on `signal` with its brain voxels shuffled.
+
+    The chance level for this prior and reference: what an image with the
+    same values but no spatial structure would score.
+    """
+    if not brainmask.any():
+        return 0.0
+    rng = np.random.default_rng(seed)
+    search_region, reference_shell = _search_and_shell(prior_roi, brainmask)
+    values = signal[brainmask]
+    shuffled = signal.copy()
+    scores = []
+    for _ in range(n):
+        shuffled[brainmask] = rng.permutation(values)
+        scores.append(dice(_detect(shuffled, search_region, reference_shell), reference))
+    return float(np.mean(scores))
 
 
 def dice(a: np.ndarray, b: np.ndarray) -> float:
@@ -225,13 +378,24 @@ def dice(a: np.ndarray, b: np.ndarray) -> float:
     return float(2 * (a & b).sum() / total) if total else 0.0
 
 
-def detect_ventricles(raw_maps: dict[str, Path]) -> list[MetaboliteVentricles] | None:
-    """Run the prior placement and detection on every metabolite map.
+def _registered_prior(prior_probability: Path | None) -> np.ndarray | None:
+    """The registered prior (0-100 on the MRSI grid) as a mask, or None if absent."""
+    if prior_probability is None or not Path(prior_probability).exists():
+        return None
+    return load_canonical(Path(prior_probability))[0] >= PRIOR_THRESHOLD
 
-    Metabolites are processed in sorted order. A map whose brain extent
-    gives no valid placement is skipped; a map with a valid placement but
-    nothing detected is kept (an empty detection is the result). Returns
-    None when the atlas prior or the template brain mask is unavailable.
+
+def detect_ventricles(raw_maps: dict[str, Path], prior_probability: Path | None = None) -> tuple[list[MetaboliteVentricles], str] | None:
+    """Place the prior and run detection on every metabolite map.
+
+    `prior_probability` is the atlas prior already on the MRSI grid (see
+    :func:`ventricle_prior`); without it, or for a map on another grid, the
+    prior is placed from brain extents. Metabolites are processed in sorted
+    order. A map with no valid placement is skipped; one with nothing
+    detected is kept (an empty detection is the result). Returns the
+    detections and the placement used ("registration" only if every map used
+    it), or None when the atlas prior or the template brain mask is
+    unavailable.
     """
     prior = lateral_ventricle_prior()
     mni_brain = mni_brain_mask()
@@ -239,24 +403,33 @@ def detect_ventricles(raw_maps: dict[str, Path]) -> list[MetaboliteVentricles] |
         return None
     mni_vent_prob, mni_vent_affine = prior
     mni_mask, mni_affine = mni_brain
+    registered = _registered_prior(prior_probability)
 
     detections: list[MetaboliteVentricles] = []
+    placements = set()
     for met in sorted(raw_maps):
         signal, affine = load_canonical(raw_maps[met])
         brainmask = np.isfinite(signal) & (signal > 0)
-        placement = mni_to_native_placement(brainmask, affine, mni_mask, mni_affine)
-        if placement is None:
-            continue
-        mni_center, native_center, scale = placement
-        prior_roi = warp_prior_to_native(mni_vent_prob, mni_vent_affine, signal.shape, affine, mni_center, native_center, scale)
-        prior_roi &= brainmask
+        if registered is not None and registered.shape == signal.shape:
+            prior_roi = registered & brainmask
+            placements.add(PLACEMENT_REGISTRATION)
+        else:
+            placement = mni_to_native_placement(brainmask, affine, mni_mask, mni_affine)
+            if placement is None:
+                continue
+            mni_center, native_center, scale = placement
+            prior_roi = warp_prior_to_native(mni_vent_prob, mni_vent_affine, signal.shape, affine, mni_center, native_center, scale)
+            prior_roi &= brainmask
+            placements.add(PLACEMENT_HEADER)
         detected = detect_ventricle_mask(signal, prior_roi, brainmask)
         detections.append(MetaboliteVentricles(met, signal, prior_roi, detected, brainmask))
-    return detections
+    return detections, (PLACEMENT_REGISTRATION if placements == {PLACEMENT_REGISTRATION} else PLACEMENT_HEADER)
 
 
 def score_detections(detections: list[MetaboliteVentricles], reference: np.ndarray) -> list[VentricleDice]:
-    """Dice of each detection with a reference ventricle mask on the same grid.
+    """Offset-tolerant Dice of each map's detection with a reference ventricle
+    mask on the same grid, its chance level and best offset
+    (:func:`offset_tolerant_dice`).
 
     The reference is restricted to each map's own brainmask, so voxels a map
     does not cover are not counted against it. Maps on a different grid than
@@ -267,23 +440,78 @@ def score_detections(detections: list[MetaboliteVentricles], reference: np.ndarr
         if reference.shape != det.signal.shape:
             continue
         ref = reference & det.brainmask
-        scores.append(VentricleDice(det.metabolite, dice(det.detected, ref), int(det.detected.sum()), int(ref.sum())))
+        observed, chance, offset = offset_tolerant_dice(det.signal, det.prior, det.brainmask, ref)
+        scores.append(VentricleDice(det.metabolite, observed, int(det.detected.sum()), int(ref.sum()), chance, offset))
     return scores
 
 
-def run_ventricle_qc(raw_maps: dict[str, Path], reference_ventricles: Path | None = None) -> VentricleQC | None:
+def run_ventricle_qc(
+    raw_maps: dict[str, Path], reference_ventricles: Path | None = None, prior_probability: Path | None = None
+) -> VentricleQC | None:
     """Detect ventricles in every metabolite map and, given the subject's own
     ventricles as a mask on the same native grid (see
-    :func:`ventricle_reference_mask`), score each detection by Dice.
-    Returns None when the atlas prior or template brain mask is unavailable.
+    :func:`ventricle_reference_mask`), score each detection.
+    `prior_probability` is the registered atlas prior (see
+    :func:`ventricle_prior`). Returns None when the atlas prior or template
+    brain mask is unavailable.
     """
-    detections = detect_ventricles(raw_maps)
-    if detections is None:
+    found = detect_ventricles(raw_maps, prior_probability)
+    if found is None:
         return None
-    result = VentricleQC(detections=detections)
+    detections, placement = found
+    result = VentricleQC(detections=detections, placement=placement)
     if reference_ventricles is not None and Path(reference_ventricles).exists():
         result.dice = score_detections(detections, load_canonical(reference_ventricles)[0] > 0.5)
     return result
+
+
+def resample_ventricle_prior(
+    raw_t1: Path, mrsi_reference: Path, mni_to_t1: list[Path], t1_to_mrsi: list[Path], out_path: Path, scratch_dir: Path,
+    threads: int | None = None,
+) -> Path | None:
+    """The Harvard-Oxford lateral-ventricle probability (0-100) on the MRSI grid,
+    carried MNI -> T1w -> MRSI with the run's own transforms.
+
+    Two resamplings, as in the calibration: onto the T1w grid with the inverse
+    T1w-to-template transform, then onto the MRSI grid with the inverse
+    MRSI-to-T1w transform. Returns None when FSL's atlas is unavailable.
+    """
+    import nibabel as nib
+
+    from mrsiprep.registration.transforms import apply_image_transform
+
+    prior = lateral_ventricle_prior()
+    if prior is None:
+        return None
+    scratch_dir.mkdir(parents=True, exist_ok=True)
+    prior_mni = scratch_dir / "latventprior_space-MNI_probseg.nii.gz"
+    prior_t1 = scratch_dir / "latventprior_space-T1w_probseg.nii.gz"
+    nib.save(nib.Nifti1Image(prior[0].astype(np.float32), prior[1]), str(prior_mni))
+    apply_image_transform(raw_t1, prior_mni, mni_to_t1, prior_t1, interpolation="linear", threads=threads)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    return apply_image_transform(mrsi_reference, prior_t1, t1_to_mrsi, out_path, interpolation="linear", threads=threads)
+
+
+def ventricle_prior(
+    config, subject: str, session: str | None, raw_t1: Path, mrsi_reference: Path, mni_to_t1: list[Path], t1_to_mrsi: list[Path]
+) -> Path | None:
+    """Pipeline wrapper around :func:`resample_ventricle_prior`, written to the
+    work directory and reused unless ``--overwrite``. Returns None when a
+    transform or input is missing, so the QC falls back to header placement.
+    """
+    if not mni_to_t1 or not t1_to_mrsi or raw_t1 is None or mrsi_reference is None:
+        return None
+    from mrsiprep.io.naming import resampling_work_path
+
+    out = resampling_work_path(config.work_dir, subject, session, label="latventprior", suffix_override="probseg")
+    if out.exists() and not getattr(config, "overwrite", False):
+        return out
+    try:
+        return resample_ventricle_prior(
+            raw_t1, mrsi_reference, mni_to_t1, t1_to_mrsi, out, out.parent / "latventprior", threads=getattr(config, "nthreads", None)
+        )
+    except (FileNotFoundError, RuntimeError, OSError):
+        return None
 
 
 def resample_reference_ventricles(
@@ -342,13 +570,28 @@ def ventricle_reference_mask(config, subject: str, session: str | None, raw_t1: 
 
 
 def write_ventricle_qc_tsv(result: VentricleQC, out_path: Path) -> Path:
-    """One row per metabolite (Dice, detected and reference voxel counts) plus a median row."""
+    """One row per metabolite plus a median row.
+
+    Columns: excess Dice (the score), Dice, shuffled-map Dice, the best
+    offset (canonical x/y/z voxels), detected and reference voxel counts, and
+    the prior placement used.
+    """
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", newline="") as handle:
         writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
-        writer.writerow(["metabolite", "dice", "n_detected", "n_reference"])
+        writer.writerow([
+            "metabolite", "dice_excess", "dice", "dice_shuffled", "offset_x", "offset_y", "offset_z",
+            "n_detected", "n_reference", "placement",
+        ])
         for row in result.dice:
-            writer.writerow([row.metabolite, round(row.dice, 4), row.n_detected, row.n_reference])
+            writer.writerow([
+                row.metabolite, round(row.excess, 4), round(row.dice, 4), round(row.dice_shuffled, 4), *row.offset,
+                row.n_detected, row.n_reference, result.placement,
+            ])
         if result.dice:
-            writer.writerow(["median", round(result.median_dice, 4), "", ""])
+            median_shuffled = float(np.median([row.dice_shuffled for row in result.dice]))
+            writer.writerow([
+                "median", round(result.median_excess, 4), round(result.median_dice, 4), round(median_shuffled, 4),
+                *(f"{v:g}" for v in result.median_offset), "", "", result.placement,
+            ])
     return out_path

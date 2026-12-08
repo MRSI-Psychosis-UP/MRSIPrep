@@ -29,7 +29,7 @@ from mrsiprep.reports.parcellation_overview import build_parcellation_qc_section
 from mrsiprep.reports.mrsi_alignment_overview import build_mrsi_t1w_sections, build_mrsi_template_sections
 from mrsiprep.reports.registration_overview import build_mni_alignment_sections, build_t1w_alignment_sections
 from mrsiprep.reports.t1_correction import build_t1_correction_qc_sections
-from mrsiprep.qc.ventricles import ventricle_reference_mask
+from mrsiprep.qc.ventricles import ventricle_prior, ventricle_reference_mask
 from mrsiprep.reports.ventricle_overview import build_ventricle_qc_sections
 from mrsiprep.tissue.synthseg_fast import (
     segment_t1_synthseg_fast,
@@ -131,17 +131,22 @@ def _step_mrsi_quality(config, subject, session, water, inputs, brainmask, mrsin
 def _step_ventricle_qc(config, subject, session, raw_t1, mrsi_reference, registration):
     """Ventricle visibility section for the MRSI Raw tab.
 
-    Detection itself uses no coregistration; it runs here, after
-    registration, only so each metabolite's detection can also be scored
-    against the subject's own SynthSeg lateral ventricles moved into MRSI
-    space. Without SynthSeg labels or a transform the section still renders,
-    just without the Dice chart.
+    Runs after registration: the atlas prior is carried MNI -> T1w -> MRSI
+    when a T1w-to-template transform exists (header placement otherwise), and
+    each detection is scored against the subject's own SynthSeg lateral
+    ventricles moved into MRSI space. Without SynthSeg labels or a transform
+    the section still renders, just without the score chart.
     """
-    reference = None
+    reference = prior = None
     mrsi_to_t1 = getattr(registration, "mrsi_to_t1", None)
+    t1_to_mni = getattr(registration, "t1_to_mni", None)
     if mrsi_to_t1 is not None:
         reference = ventricle_reference_mask(config, subject, session, raw_t1, mrsi_reference.reference, mrsi_to_t1.inverse)
-    return build_ventricle_qc_sections(config, subject, session, mrsi_reference.raw_maps, reference_ventricles=reference)
+        if t1_to_mni is not None:
+            prior = ventricle_prior(config, subject, session, raw_t1, mrsi_reference.reference, t1_to_mni.inverse, mrsi_to_t1.inverse)
+    return build_ventricle_qc_sections(
+        config, subject, session, mrsi_reference.raw_maps, reference_ventricles=reference, prior_probability=prior
+    )
 
 
 def _step_registration(config, subject, session, mrsi_reference, anat, debug, subject_template=None):

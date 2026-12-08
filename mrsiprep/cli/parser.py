@@ -64,7 +64,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Root folder containing the raw MRSI derivatives (derivatives/mrsi-<space>/sub-*/ses-*/...). "
         "Defaults to --bids-dir, i.e. the MRSI data is expected under <bids_dir>/derivatives/... like the "
         "anatomical (T1w) data. Set this only when the MRSI derivatives live in a separate tree from the "
-        "BIDS root used for anatomicals. With mrsiprep-docker, provide a host path; the wrapper mounts it.",
+        "BIDS root used for anatomicals. The derivatives/mrsi-<space> folder itself is accepted too. "
+        "With mrsiprep-docker, provide a host path; the wrapper mounts it.",
     )
     selection.add_argument(
         "--t1",

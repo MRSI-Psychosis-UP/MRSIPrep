@@ -7,7 +7,7 @@ downstream analyses.
 
 <video id="pipeline-video" controls preload="metadata" width="100%">
   <source src="mrsiprep_pipeline.mp4" type="video/mp4">
-  Your browser cannot play this video. <a href="mrsiprep_pipeline.mp4">Download the MRSIPrep pipeline overview (MP4, 24 MB)</a>.
+  Your browser cannot play this video. <a href="mrsiprep_pipeline.mp4">Download the MRSIPrep pipeline overview (MP4, 26 MB)</a>.
 </video>
 
 Documentation for MRSIPrep **{{ release }}**.

@@ -156,7 +156,7 @@ def get_parser() -> argparse.ArgumentParser:
     g_wrap.add_argument("--work-dir", metavar="PATH", type=os.path.abspath, help="scratch directory, mounted at /scratch")
     g_wrap.add_argument("--participants", metavar="PATH", type=os.path.abspath, help="participants TSV/CSV, mounted read-only")
     g_wrap.add_argument("--mrsinmrs-file", metavar="PATH", type=os.path.abspath, help="custom acquisition metadata JSON on the host, mounted read-only")
-    g_wrap.add_argument("--mrsi-input-dir", metavar="PATH", type=os.path.abspath, help="host folder with the raw MRSI derivatives, if different from bids_dir, mounted read-only")
+    g_wrap.add_argument("--mrsi-input-dir", metavar="PATH", type=os.path.abspath, help="host project root or derivatives/mrsi-<space> folder with raw MRSI data, mounted read-only")
     g_wrap.add_argument("-u", "--user", help="run container as USER[:GROUP] instead of root (default: root, which self-chowns outputs to your user afterward)")
     g_wrap.add_argument("--no-tz", action="store_true", help="do not forward the host timezone to the container")
     g_wrap.add_argument(
@@ -302,8 +302,20 @@ def main() -> int:
         unknown_args.extend(["--mrsinmrs-file", "/tmp/mrsinmrs.json"])
 
     if opts.mrsi_input_dir:
-        command.extend(["-v", f"{opts.mrsi_input_dir}:/mrsi-input:ro"])
-        unknown_args.extend(["--mrsi-input-dir", "/mrsi-input"])
+        host_dir = Path(opts.mrsi_input_dir)
+        target = Path("/input-mrsi")
+        # Preserve the layout when only a derivatives data folder is mounted.
+        # The neutral root name also works with images whose path normalizer
+        # mistakenly strips a mount named /mrsi-input down to /.
+        candidate = host_dir
+        while candidate.name.startswith(("sub-", "ses-")):
+            candidate = candidate.parent
+        if candidate.name.startswith("mrsi-") and candidate.parent.name == "derivatives":
+            target /= host_dir.relative_to(candidate.parent.parent)
+        elif host_dir.name == "derivatives":
+            target /= "derivatives"
+        command.extend(["-v", f"{host_dir}:{target}:ro"])
+        unknown_args.extend(["--mrsi-input-dir", "/input-mrsi"])
 
     t1_temp_dir = None
     t1_index = None if opts.help else _t1_arg_index(unknown_args)

@@ -1,5 +1,54 @@
 # Changelog
 
+## 2.2.25
+
+### Ventricle QC
+
+- The atlas ventricle prior is placed through the run's registrations
+  (MNI -> T1w -> MRSI) whenever a T1w-to-template transform exists. The old
+  placement matched brain extents from the MRSI header and ignored head tilt,
+  so it could land several slices away from the ventricles (e.g. slice 11
+  instead of 14), and a clean map then scored a Dice of 0.05.
+- The score is now the **excess Dice**: the Dice of the detection with the
+  subject's SynthSeg ventricles, minus the Dice of the same map with its voxels
+  shuffled. With a registered prior even a structureless map overlaps the
+  ventricles, and the shuffled map measures how much.
+- The ventricles may move up to 2 slices and 1 voxel in-plane to find the best
+  match (the shuffled maps get the same search), so a small residual
+  MRSI->T1w misregistration no longer reads as "ventricles not visible". The
+  best offset is reported; a consistent 2-slice offset points at the
+  registration.
+- New pass threshold, 0.075 excess Dice, recalibrated on the 7T motion pilot
+  with its current (reoriented) data: still scans 0.092-0.193, moving scans
+  -0.027-0.061. The previous 0.15 Dice threshold no longer separated them on
+  that data. Without a T1w-to-template registration the prior is placed from
+  the header as before, and scores are shown without a verdict.
+- The report shows the subject's own ventricles on the montage, picks the
+  slice where they are, and plots excess Dice. `desc-ventricleqc.tsv` gains
+  `dice_excess`, `dice_shuffled`, `offset_x/y/z` and `placement` columns; the
+  overview's ventricle column shows the median excess Dice.
+
+### Inputs
+
+- `--mrsi-input-dir` pointing at a `derivatives/mrsi-<space>` folder (or a
+  subject/session folder inside it) now works everywhere. `mrsinmrs.json` is
+  looked for next to the maps instead of in
+  `.../mrsi-orig/derivatives/mrsi-orig/`, and the command builder checks and
+  scans that same folder.
+- A project folder whose name starts with `mrsi-` is no longer stripped from
+  `--mrsi-input-dir`.
+
+### Docker wrapper (`mrsiprep-docker` 1.3.1)
+
+- `--mrsi-input-dir` was mounted at `/mrsi-input`, which MRSIPrep's path
+  handling reduced to `/`, so no MRSI data was found in Docker. The folder is
+  now mounted under `/input-mrsi` with its `derivatives/mrsi-<space>` layout
+  kept.
+
+### Documentation
+
+- Updated pipeline overview video.
+
 ## 2.2.24
 
 ### Inputs

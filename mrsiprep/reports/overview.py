@@ -62,10 +62,14 @@ def _median_dice(config, subject: str, session: str | None) -> float | None:
     if not tsv.is_file():
         return None
     try:
-        for line in tsv.read_text(encoding="utf-8").splitlines()[1:]:
+        lines = tsv.read_text(encoding="utf-8").splitlines()
+        header = lines[0].split("\t")
+        # The score column; TSVs from before 2.2.25 only have a plain "dice".
+        column = header.index("dice_excess") if "dice_excess" in header else header.index("dice")
+        for line in lines[1:]:
             fields = line.split("\t")
             if fields and fields[0] == "median":
-                return float(fields[1])
+                return float(fields[column])
     except (OSError, ValueError, IndexError):
         return None
     return None
@@ -186,7 +190,7 @@ def update_report_overview(config) -> Path:
         "<thead><tr>"
         "<th onclick='sortTable(0)'>Recording</th>"
         "<th class='center' onclick='sortTable(1)'>Status</th>"
-        "<th class='center' onclick='sortTable(2)'>Median ventricle Dice</th>"
+        "<th class='center' onclick='sortTable(2)'>Ventricle excess Dice</th>"
         "</tr></thead>",
         "<tbody>",
     ]

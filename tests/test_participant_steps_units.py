@@ -230,8 +230,26 @@ class StepVentricleQcTests(unittest.TestCase):
         ) as build:
             result = P._step_ventricle_qc(SimpleNamespace(), "01", "01", Path("t1.nii.gz"), mrsi, registration)
         ref.assert_called_once_with(unittest.mock.ANY, "01", "01", Path("t1.nii.gz"), Path("ref.nii.gz"), [Path("a.mat"), Path("w.nii.gz")])
-        build.assert_called_once_with(unittest.mock.ANY, "01", "01", mrsi.raw_maps, reference_ventricles=Path("vent.nii.gz"))
+        build.assert_called_once_with(
+            unittest.mock.ANY, "01", "01", mrsi.raw_maps, reference_ventricles=Path("vent.nii.gz"), prior_probability=None
+        )
         self.assertEqual(result, ["ventricle"])
+
+    def test_places_the_prior_through_both_registrations_when_available(self):
+        mrsi = SimpleNamespace(reference=Path("ref.nii.gz"), raw_maps={"CrPCr": Path("cr.nii.gz")})
+        registration = SimpleNamespace(
+            mrsi_to_t1=SimpleNamespace(inverse=[Path("a.mat"), Path("w.nii.gz")]),
+            t1_to_mni=SimpleNamespace(inverse=[Path("b.mat"), Path("v.nii.gz")]),
+        )
+        with patch("mrsiprep.workflows.steps.ventricle_reference_mask", return_value=Path("vent.nii.gz")), patch(
+            "mrsiprep.workflows.steps.ventricle_prior", return_value=Path("prior.nii.gz")
+        ) as prior, patch("mrsiprep.workflows.steps.build_ventricle_qc_sections", return_value=[]) as build:
+            P._step_ventricle_qc(SimpleNamespace(), "01", "01", Path("t1.nii.gz"), mrsi, registration)
+        prior.assert_called_once_with(
+            unittest.mock.ANY, "01", "01", Path("t1.nii.gz"), Path("ref.nii.gz"),
+            [Path("b.mat"), Path("v.nii.gz")], [Path("a.mat"), Path("w.nii.gz")],
+        )
+        self.assertEqual(build.call_args.kwargs["prior_probability"], Path("prior.nii.gz"))
 
     def test_without_registration_renders_without_a_reference(self):
         mrsi = SimpleNamespace(reference=Path("ref.nii.gz"), raw_maps={})
@@ -240,7 +258,7 @@ class StepVentricleQcTests(unittest.TestCase):
         ) as build:
             P._step_ventricle_qc(SimpleNamespace(), "01", "01", Path("t1.nii.gz"), mrsi, None)
         ref.assert_not_called()
-        build.assert_called_once_with(unittest.mock.ANY, "01", "01", {}, reference_ventricles=None)
+        build.assert_called_once_with(unittest.mock.ANY, "01", "01", {}, reference_ventricles=None, prior_probability=None)
 
 
 class StepRegistrationTests(unittest.TestCase):

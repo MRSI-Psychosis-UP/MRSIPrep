@@ -4,9 +4,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import nibabel as nib
 import numpy as np
 
-from mrsiprep.qc.ventricles import MetaboliteVentricles, VentricleDice, VentricleQC
+from mrsiprep.qc.ventricles import PLACEMENT_REGISTRATION, MetaboliteVentricles, VentricleDice, VentricleQC
 from mrsiprep.reports.ventricle_overview import (
     MAX_MONTAGE_COLUMNS,
     _consensus_slice,
@@ -130,7 +131,7 @@ class BuildVentricleQcSectionsTests(unittest.TestCase):
         config = SimpleNamespace(derivative_dir=Path(tmpdir) / "derivatives" / "mrsiprep")
         with patch("mrsiprep.reports.ventricle_overview.run_ventricle_qc", return_value=result) as run:
             sections = build_ventricle_qc_sections(config, "01", "01", {"CrPCr": Path("c.nii.gz")}, reference_ventricles=reference)
-        run.assert_called_once_with({"CrPCr": Path("c.nii.gz")}, reference)
+        run.assert_called_once_with({"CrPCr": Path("c.nii.gz")}, reference, prior_probability=None)
         return config, sections
 
     def test_returns_empty_when_the_qc_cannot_run(self):
@@ -144,7 +145,7 @@ class BuildVentricleQcSectionsTests(unittest.TestCase):
             "mrsiprep.reports.ventricle_overview._render_ventricle_montage", return_value=Path(tmpdir) / "out.png"
         ) as render:
             _config, sections = self._build(result, tmpdir)
-        panels, z, _ = render.call_args[0]
+        panels, z = render.call_args[0][:2]
         self.assertEqual([p[0] for p in panels], ["Good", "NoDetection"])
         self.assertEqual(z, 1)
         title, body = sections[0]
@@ -186,6 +187,39 @@ class BuildVentricleQcSectionsTests(unittest.TestCase):
         self.assertIn("No ventricle-like darkening", body)
         self.assertIn("ventricle-dice.png", body)
         self.assertNotIn("ventricle-qc.png", body)
+
+    def test_slice_follows_the_subjects_ventricles(self):
+        """Detections on slices 1 and 4 tie; the reference ventricles on slice 4 decide."""
+        shape = (4, 4, 6)
+        detected = np.zeros(shape, dtype=bool)
+        detected[:, :, 1] = detected[:, :, 4] = True
+        det = _detection("CrPCr", detected, shape)
+        det.prior[:, :, 1] = True  # a misplaced prior would pull towards slice 1
+        reference = np.zeros(shape, dtype=np.uint8)
+        reference[1:3, 1:3, 4] = 1
+        result = VentricleQC(detections=[det], dice=[VentricleDice("CrPCr", 0.5, 32, 4, dice_shuffled=0.2)])
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ref_path = Path(tmpdir) / "vent.nii.gz"
+            nib.save(nib.Nifti1Image(reference, np.eye(4)), ref_path)
+            with patch("mrsiprep.reports.ventricle_overview._render_ventricle_montage", return_value=Path(tmpdir) / "o.png") as render:
+                self._build(result, tmpdir, reference=ref_path)
+        self.assertEqual(render.call_args[0][1], 4)
+        self.assertTrue(render.call_args[0][3][:, :, 4].any())
+
+    def test_verdict_only_with_the_registered_prior(self):
+        scores = [VentricleDice("CrPCr", 0.5, 16, 16, dice_shuffled=0.2)]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            header = self._build(VentricleQC(detections=[_detection("CrPCr", _slice1())], dice=scores), tmpdir,
+                                 reference=Path(tmpdir) / "vent.nii.gz")[1][0][1]
+            registered = self._build(
+                VentricleQC(detections=[_detection("CrPCr", _slice1())], dice=scores, placement=PLACEMENT_REGISTRATION),
+                tmpdir, reference=Path(tmpdir) / "vent.nii.gz",
+            )[1][0][1]
+        self.assertIn("no pass threshold", header)
+        self.assertIn("placed from the MRSI header", header)
+        self.assertIn("green from", registered)
+        self.assertIn("atlas prior (registered)", registered)
+        self.assertIn("median 0.30", registered)
 
     def test_skips_metabolites_on_different_grids(self):
         result = VentricleQC(detections=[_detection("A", _slice1()), _detection("B", np.zeros((2, 2, 2), dtype=bool), (2, 2, 2))])

@@ -50,6 +50,7 @@ from mrsiprep.interfaces.bids_import import (
     parse_subject_session_folder,
     scan_mrsi_subfolders,
 )
+from mrsiprep.io.bids import mrsi_input_root
 from mrsiprep.io.mrsinmrs import load_mrsinmrs
 from mrsiprep.utils.misc import read_participant_pairs
 from mrsiprep.utils.version import mrsiprep_version
@@ -1355,7 +1356,7 @@ def _scan_metabolites_from_filenames(mrsi_input_dir: str | Path) -> list[str]:
     found, sorted. Used by the "Scan for metabolites" button so a user
     pointed at real data doesn't have to already know which metabolite
     spellings their own files use."""
-    root = Path(mrsi_input_dir)
+    root = mrsi_input_root(mrsi_input_dir)
     if not root.is_dir():
         return []
     found: set[str] = set()
@@ -1832,29 +1833,27 @@ def _render_wizard_data_step(optionals: list[argparse.Action], positionals: list
     mrsi_input_label, mrsi_input_help = _wizard_label_help(
         "mrsi_input_dir", "--mrsi-input-dir", (action_lookup["--mrsi-input-dir"].help or "").strip()
     )
-    # Standard-location default mirrors MRSIPrepConfig._resolve_paths exactly:
-    # bare bids_dir, used verbatim -- never normalized/stripped, so a custom
-    # path the user types is never silently altered either (see
-    # default_mrsinmrs_file below, which appends to this same value as-is).
+    # The command passes the path as entered; MRSIPrep resolves a
+    # derivatives/mrsi-<space> folder to its project root (mrsi_input_root),
+    # and the checks below look where MRSIPrep will.
     effective_mrsi_input_dir, mrsi_input_custom = _render_path_mode_field(
         "mrsi_input_dir", "--mrsi-input-dir", bids_dir, f"{mrsi_input_label}. {mrsi_input_help}"
     )
+    mrsi_root = str(mrsi_input_root(effective_mrsi_input_dir)) if effective_mrsi_input_dir else ""
     if effective_mrsi_input_dir:
-        mrsi_space_dirs = sorted(Path(effective_mrsi_input_dir).joinpath("derivatives").glob("mrsi-*"))
+        mrsi_space_dirs = sorted(Path(mrsi_root).joinpath("derivatives").glob("mrsi-*"))
         if mrsi_input_custom:
-            st.caption(f"Raw MRSI data read from: `{effective_mrsi_input_dir}` (used exactly as entered).")
+            st.caption(f"Raw MRSI data read from: `{mrsi_root}/derivatives/mrsi-<space>/`.")
         else:
             st.caption(
-                f"Raw MRSI data expected under: `{effective_mrsi_input_dir.rstrip('/')}/derivatives/mrsi-<space>/` "
+                f"Raw MRSI data expected under: `{mrsi_root}/derivatives/mrsi-<space>/` "
                 "(e.g. `derivatives/mrsi-orig/`) -- same root as your BIDS dataset."
             )
         if mrsi_space_dirs:
             st.caption(":green[✓ Found:] " + ", ".join(f"`{p.name}`" for p in mrsi_space_dirs))
         else:
-            st.caption(f":orange[No derivatives/mrsi-* folder found on this machine under {effective_mrsi_input_dir}.]")
-    default_mrsinmrs_file = (
-        f"{effective_mrsi_input_dir.rstrip('/')}/derivatives/mrsi-orig/mrsinmrs.json" if effective_mrsi_input_dir else ""
-    )
+            st.caption(f":orange[No derivatives/mrsi-* folder found on this machine under {mrsi_root}.]")
+    default_mrsinmrs_file = f"{mrsi_root}/derivatives/mrsi-orig/mrsinmrs.json" if mrsi_root else ""
 
     mrsinmrs_label, mrsinmrs_help = _wizard_label_help(
         "mrsinmrs_file", "--mrsinmrs-file", (action_lookup["--mrsinmrs-file"].help or "").strip()
