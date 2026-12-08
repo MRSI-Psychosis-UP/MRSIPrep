@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.2.23
+
+### Anatomical preparation
+
+- Same-grid checks now allow header rounding of up to 5% of a voxel. The
+  brain+CSF registration target (used with `--parcellation-mode atlas` or
+  `chimera`) rejected a skull-stripped T1w and CSF map whose oblique header
+  origin differed from the raw T1w by 0.005 mm, written that way by
+  FreeSurfer/FSL; the limit was 0.001 mm. The SynthSeg label and input-map
+  checks use the same rule.
+- A real grid mismatch now names the file, says what differs and by how many
+  mm, and suggests `--t1` or `--overwrite-seg` (tissue maps made from a
+  different T1w).
+
+### Logging
+
+- A recording's FAILED line shows the step's actual error instead of Nipype's
+  "Exception raised while executing Node ..." header; the full traceback stays
+  in the log.
+
 ## 2.2.22
 
 ### Performance

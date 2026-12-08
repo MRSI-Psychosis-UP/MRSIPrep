@@ -65,16 +65,29 @@ def save_nifti(data: np.ndarray, reference: nib.Nifti1Image | str | Path, out_pa
 
 
 
+def grid_mismatch(a, b) -> str | None:
+    """Why two images are not on the same voxel grid, or None if they are.
+
+    Affines are compared within 5% of the smallest voxel: tools that rewrite
+    oblique headers (FreeSurfer, FSL) round the origin by a few micrometres,
+    which must not count as a different grid.
+    """
+    if a.shape[:3] != b.shape[:3]:
+        return f"shape {a.shape[:3]} vs {b.shape[:3]}"
+    diff = float(np.abs(a.affine - b.affine).max())
+    if diff > 0.05 * min(a.header.get_zooms()[:3]):
+        return f"header position/orientation differs by up to {diff:.3f} mm"
+    return None
+
+
 def assert_same_grid(paths: list[Path], label: str = "images") -> None:
     if not paths:
         return
     first = nib.load(str(paths[0]))
     for path in paths[1:]:
-        img = nib.load(str(path))
-        if img.shape[:3] != first.shape[:3]:
-            raise ValueError(f"{label} do not share shape: {paths[0]} {first.shape} vs {path} {img.shape}")
-        if not np.allclose(img.affine, first.affine, atol=1e-3):
-            raise ValueError(f"{label} do not share affine: {paths[0]} vs {path}")
+        problem = grid_mismatch(first, nib.load(str(path)))
+        if problem:
+            raise ValueError(f"{label} are not on the same grid ({problem}): {paths[0]} vs {path}")
 
 
 def mean_resolution(path: str | Path) -> float:

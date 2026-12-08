@@ -12,7 +12,7 @@ from nibabel.processing import resample_from_to
 from mrsiprep.utils.debug import note_cache_hit, note_computed
 from mrsiprep.interfaces.fsl import run_fast
 from mrsiprep.io.naming import anat_derivative
-from mrsiprep.utils.images import save_nifti
+from mrsiprep.utils.images import grid_mismatch, save_nifti
 from mrsiprep.utils.subprocess_utils import run_checked
 
 
@@ -165,7 +165,7 @@ def _run_or_load_synthseg(config, t1_path: Path, work_dir: Path, subject: str, s
 
     labels_img = nib.load(str(synthseg_labels))
     t1_img = nib.load(str(t1_path))
-    if labels_img.shape[:3] != t1_img.shape[:3] or not np.allclose(labels_img.affine, t1_img.affine, atol=1e-3):
+    if grid_mismatch(labels_img, t1_img):
         labels_img = resample_from_to(labels_img, (t1_img.shape[:3], t1_img.affine), order=0)
     labels = np.rint(np.nan_to_num(labels_img.get_fdata(dtype=np.float32).squeeze(), copy=False)).astype(np.uint16)
     save_nifti(labels, t1_img, native_labels, dtype=np.uint16)

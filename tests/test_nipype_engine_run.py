@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 from mrsiprep.io.bids import Recording
 from mrsiprep.workflows.nipype_engine.run import (
     _configure_nipype_logging,
+    _exception_summary,
     _run_one_recording_nipype,
     _start_live_status_table,
     _terminal_outputs,
@@ -287,6 +288,23 @@ class StartLiveStatusTableLivePathTests(unittest.TestCase):
                 stop_event.set()
                 thread.join(timeout=2)
             self.assertTrue(_wait_until(lambda: live_cls.return_value.__exit__.called))
+
+
+class ExceptionSummaryTests(unittest.TestCase):
+    def test_nipype_node_failure_reports_the_steps_own_error(self):
+        exc = RuntimeError(
+            "Exception raised while executing Node anatprep.\n\nTraceback:\n"
+            "        Traceback (most recent call last):\n"
+            "          File \"anatomical.py\", line 153, in create_brain_csf_t1\n"
+            "        ValueError: Cannot build the brain+CSF registration image: not on the same grid\n"
+        )
+        self.assertEqual(_exception_summary(exc), "ValueError: Cannot build the brain+CSF registration image: not on the same grid")
+
+    def test_other_errors_keep_their_first_line(self):
+        self.assertEqual(_exception_summary(RuntimeError("recon-all failed\nlong subprocess output")), "recon-all failed")
+
+    def test_empty_message_falls_back_to_the_exception_type(self):
+        self.assertEqual(_exception_summary(KeyError()), "KeyError")
 
 
 if __name__ == "__main__":

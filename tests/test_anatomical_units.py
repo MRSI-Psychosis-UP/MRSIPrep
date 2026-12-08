@@ -149,14 +149,34 @@ class CreateBrainCsfT1ValidationTests(CreateBrainCsfT1Fixture):
         skull = self._save("skull.nii.gz", np.ones((5, 5, 5)))
         raw = self._save("raw.nii.gz", np.ones((6, 6, 6)))
         p3 = self._save("p3.nii.gz", np.ones((5, 5, 5)))
-        with self.assertRaisesRegex(ValueError, "different shapes"):
+        with self.assertRaisesRegex(ValueError, r"not on the same grid \(shape"):
             create_brain_csf_t1(skull, raw, p3, self.tmp / "out.nii.gz", self.tmp / "out_mask.nii.gz")
 
     def test_raises_on_affine_mismatch(self):
         skull = self._save("skull.nii.gz", np.ones((5, 5, 5)))
         raw = self._save("raw.nii.gz", np.ones((5, 5, 5)), affine=np.diag([2.0, 2.0, 2.0, 1.0]))
         p3 = self._save("p3.nii.gz", np.ones((5, 5, 5)))
-        with self.assertRaisesRegex(ValueError, "same affine"):
+        with self.assertRaisesRegex(ValueError, "not on the same grid"):
+            create_brain_csf_t1(skull, raw, p3, self.tmp / "out.nii.gz", self.tmp / "out_mask.nii.gz")
+
+    def test_header_rounding_is_not_a_grid_mismatch(self):
+        # FreeSurfer/FSL rewrite oblique headers and shift the origin by a few
+        # micrometres (0.005 mm on a real subject); that is the same grid.
+        rounded = self.affine.copy()
+        rounded[0, 3] += 0.005
+        skull = self._save("skull.nii.gz", np.ones((5, 5, 5)), affine=rounded)
+        raw = self._save("raw.nii.gz", np.ones((5, 5, 5)))
+        p3 = self._save("p3.nii.gz", np.zeros((5, 5, 5)), affine=rounded)
+        create_brain_csf_t1(skull, raw, p3, self.tmp / "out.nii.gz", self.tmp / "out_mask.nii.gz")
+        self.assertTrue((self.tmp / "out.nii.gz").exists())
+
+    def test_mismatch_names_the_file_and_the_fix(self):
+        shifted = self.affine.copy()
+        shifted[0, 3] += 2.0
+        skull = self._save("skull.nii.gz", np.ones((5, 5, 5)))
+        raw = self._save("raw.nii.gz", np.ones((5, 5, 5)))
+        p3 = self._save("p3.nii.gz", np.ones((5, 5, 5)), affine=shifted)
+        with self.assertRaisesRegex(ValueError, r"CSF map \(p3\).*p3\.nii\.gz.*2\.000 mm.*--overwrite-seg"):
             create_brain_csf_t1(skull, raw, p3, self.tmp / "out.nii.gz", self.tmp / "out_mask.nii.gz")
 
 

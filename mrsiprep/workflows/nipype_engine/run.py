@@ -297,24 +297,36 @@ def _run_one_recording_nipype(config, subject: str, session: str | None, subject
         return RecordingStatus(subject, session, "success", outputs=outputs)
     except Exception as exc:  # batch-safe failure, unless --stop-on-first-crash
         elapsed = time.monotonic() - start
-        # str(exc) can itself be a multi-line blob (e.g. FreeSurferError/
-        # ChimeraError embed the failed subprocess's full captured stdout) --
-        # keep only the first line on the always-shown console summary; the
-        # full exception text and traceback still go to the per-recording
-        # logbook via debug.exception() below, and to the failure's `error`
-        # field on the returned status either way.
-        exc_summary = str(exc).splitlines()[0] if str(exc) else exc.__class__.__name__
+        # The console and the returned status get one line; the full exception
+        # text and traceback go to the per-recording logbook via debug.exception().
+        exc_summary = _exception_summary(exc)
         debug.always(f"[failure]FAILED[/failure] {msg} after {_format_elapsed(elapsed)}: {exc_summary}")
         LOGGER.error("FAILED %s after %s: %s", msg, _format_elapsed(elapsed), exc_summary)
         debug.exception(f"FAILED {msg} after {_format_elapsed(elapsed)}: {exc}", traceback.format_exc())
         write_runtime_metrics(config, subject, session, collect_timings(), elapsed, status="failed")
         if config.stop_on_first_crash:
             raise
-        return RecordingStatus(subject, session, "failed", error=str(exc))
+        return RecordingStatus(subject, session, "failed", error=exc_summary)
     finally:
         set_logbook(None)
         set_status_queue(None)
         set_timing_sink(False)
+
+
+def _exception_summary(exc: Exception) -> str:
+    """One line describing a recording's failure.
+
+    Nipype wraps a failed step as "Exception raised while executing Node ..."
+    followed by the step's traceback, whose last line is the actual error.
+    Other errors (e.g. FreeSurferError with a subprocess's captured output)
+    lead with their message.
+    """
+    lines = [line.strip() for line in str(exc).splitlines() if line.strip()]
+    if not lines:
+        return exc.__class__.__name__
+    if lines[0].startswith("Exception raised while executing Node"):
+        return lines[-1]
+    return lines[0]
 
 
 def _terminal_outputs(exec_graph, terminal_name: str) -> dict:

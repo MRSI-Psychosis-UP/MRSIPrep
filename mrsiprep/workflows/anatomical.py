@@ -10,6 +10,7 @@ import numpy as np
 
 from mrsiprep.io.bids import BIDSLayout
 from mrsiprep.io.naming import anat_derivative
+from mrsiprep.utils.images import grid_mismatch
 
 
 @dataclass
@@ -145,14 +146,15 @@ def create_brain_csf_t1(skull_t1: Path, raw_t1: Path, p3: Path, out_t1: Path, ou
     skull_img = nib.load(str(skull_t1))
     raw_img = nib.load(str(raw_t1))
     p3_img = nib.load(str(p3))
-    if skull_img.shape[:3] != raw_img.shape[:3] or skull_img.shape[:3] != p3_img.shape[:3]:
-        raise ValueError(
-            "Cannot create brainCSF T1: skull-stripped T1, raw T1, and p3 have different shapes."
-        )
-    if not (np.allclose(skull_img.affine, raw_img.affine, atol=1e-3) and np.allclose(skull_img.affine, p3_img.affine, atol=1e-3)):
-        raise ValueError(
-            "Cannot create brainCSF T1: skull-stripped T1, raw T1, and p3 do not share the same affine."
-        )
+    for label, img, path in (("raw T1w", raw_img, raw_t1), ("CSF map (p3)", p3_img, p3)):
+        problem = grid_mismatch(skull_img, img)
+        if problem:
+            raise ValueError(
+                f"Cannot build the brain+CSF registration image: the skull-stripped T1w ({skull_t1}) and the "
+                f"{label} ({path}) are not on the same grid ({problem}). The tissue maps were probably made "
+                "from a different T1w than the one selected now (e.g. a subject with several T1w files): "
+                "choose one with --t1, or recompute them with --overwrite-seg."
+            )
     skull = np.nan_to_num(skull_img.get_fdata(dtype=np.float32).squeeze(), copy=False)
     raw = np.nan_to_num(raw_img.get_fdata(dtype=np.float32).squeeze(), copy=False)
     p3_data = np.nan_to_num(p3_img.get_fdata(dtype=np.float32).squeeze(), copy=False)
